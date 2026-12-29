@@ -145,6 +145,8 @@ pub struct JeiRuntimeState {
     pub categories: RecipeCategoryRegistry
     /// Per-recipe `MRCP` v2 category, XP, and slot-hint metadata aligned with `recipes.recipes`.
     pub recipe_metas: Vec<RecipeMeta>
+    /// Selected machine voltage tier per recipe id (`1..13`), defaulting to the recipe's minimum tier.
+    pub recipe_tiers: Map<u32, u32>
     /// Flat per-ingredient `slot_idx` hint buffer referenced by `RecipeMeta.slot_hint_off`.
     pub recipe_slot_hints: Vec<u8>
     /// Registered dynamic `[+]` recipe-transfer handlers keyed by `screen_id`.
@@ -231,6 +233,7 @@ pub fn JeiRuntimeState.new() -> JeiRuntimeState {
         active_gamemode: 0u8
         categories: RecipeCategoryRegistry.new()
         recipe_metas: Vec.new<RecipeMeta>()
+        recipe_tiers: Map.new<u32, u32>()
         recipe_slot_hints: Vec.new<u8>()
         transfer_handlers: Vec.new<TransferHandlerSpec>()
         active_category_hash: 0u64

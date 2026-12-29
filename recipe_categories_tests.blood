@@ -817,6 +817,45 @@ test "jcatt_category_metadata_json_sets_title_icon_and_catalysts" {
     assert RecipeCategoryRegistry.lookup_index(st.categories, h_mac).is_some()
 }
 
+test "jcatt_machine_recipe_cards_cycle_voltage_tiers" {
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    let k_in: u64 = jcatt_reg_item(mut st, content.RES_KIND_ITEM, "minecraft", "raw_iron", "Raw Iron")
+    let k_out: u64 = jcatt_reg_item(mut st, content.RES_KIND_ITEM, "gtceu", "crushed_iron", "Crushed Iron")
+    let h_mac: u64 = recipe_type_hash("gtceu:macerator")
+    let rb: craft.MrcpBuilder = craft.MrcpBuilder.new()
+    let m_in: [craft.Ingredient; 1] = [craft.Ingredient.item(k_in, 1i64)]
+    let m_out: [craft.Output; 1] = [craft.Output.guaranteed(k_out, 1i64)]
+    let _: u32 = craft.MrcpBuilder.add_recipe(
+        mut rb, 601u32, craft.MRCP_TYPE_PROCESSING, 0u32, 100u32, 4000i64, 0i16, 0u32, h_mac,
+        m_in, m_out, "gtceu:macerator/test",
+    )
+    let raw_mrcp: Vec<u8> = craft.MrcpBuilder.finish(move rb)
+    assert jei_load_mrcp(mut st, raw_mrcp.view_of()) is .Ok(1u32)
+
+    // 40 EU/t needs MV (tier 2); default tier is the recipe minimum.
+    let c0: JeiSdkRecipeCard = jhk_build_sdk_card(st, 0u64, h_mac, k_out)
+    assert c0.min_tier == 2u32 && c0.tier == 2u32
+    assert c0.energy_per_tick == 40i64 && c0.process_ticks == 100u32 && c0.energy_cost == 4000i64
+
+    // HV (tier 3) overclocks once: half time, 4x draw.
+    st.recipe_tiers.insert(601u32, 3u32)
+    let c3: JeiSdkRecipeCard = jhk_build_sdk_card(st, 0u64, h_mac, k_out)
+    assert c3.tier == 3u32 && c3.energy_per_tick == 160i64 && c3.process_ticks == 50u32 && c3.energy_cost == 8000i64
+
+    // EV (tier 4) overclocks twice.
+    st.recipe_tiers.insert(601u32, 4u32)
+    let c4: JeiSdkRecipeCard = jhk_build_sdk_card(st, 0u64, h_mac, k_out)
+    assert c4.tier == 4u32 && c4.energy_per_tick == 640i64 && c4.process_ticks == 25u32 && c4.energy_cost == 16000i64
+
+    // Below the recipe minimum the card marks the tier but does not overclock.
+    st.recipe_tiers.insert(601u32, 1u32)
+    let c1: JeiSdkRecipeCard = jhk_build_sdk_card(st, 0u64, h_mac, k_out)
+    assert c1.tier == 1u32 && c1.min_tier == 2u32
+    assert c1.energy_per_tick == 40i64 && c1.process_ticks == 100u32
+
+    assert jsdk_animated_progress(0u64, 0u32) != jsdk_animated_progress(10u64, 0u32)
+}
+
 test "jcatt_category_lookup_zero_heap_allocs_budget" {
     let reg: RecipeCategoryRegistry = RecipeCategoryRegistry.new()
     let h_alloy: u64 = recipe_type_hash("enderio:alloy_smelting")

@@ -93,6 +93,44 @@ pub const JEI_SDK_SURF_DAG: u8 = 6u8
 // ---------------------------------------------------------------------------
 
 priv const JSDK_WHITE: u32 = 0xFFFFFFFFu32
+
+/// GT-style machine voltage tiers (`LV` through `OpV`), used by generic machine recipe cards.
+priv const JSDK_TIER_NAMES: [str; 13] = [
+    "LV", "MV", "HV", "EV", "IV", "LuV", "ZPM", "UV", "UHV", "UEV", "UIV", "UXV", "OpV",
+]
+priv const JSDK_TIER_COLORS: [u32; 13] = [
+    0x7CFF7CFFu32, 0x66FFFFFFu32, 0xFFFF66FFu32, 0xFFAA33FFu32, 0xFF6666FFu32,
+    0xFF66FFFFu32, 0xD580FFFFu32, 0x6C8CFFFFu32, 0x33D6B8FFu32, 0xC7E64DFFu32,
+    0xFF8C66FFu32, 0x9BB8FFFFu32, 0xFF66CCFFu32,
+]
+priv const JSDK_TIER_VOLTAGES: [i64; 13] = [
+    32i64, 128i64, 512i64, 2048i64, 8192i64, 32768i64, 131072i64,
+    524288i64, 2097152i64, 8388608i64, 33554432i64, 134217728i64, 536870912i64,
+]
+
+priv fn jsdk_tier_name(tier: u32) -> str {
+    if tier >= 1u32 && tier <= 13u32 {
+        JSDK_TIER_NAMES[(tier - 1u32).to_u64()].clone()
+    } else {
+        ""
+    }
+}
+
+priv fn jsdk_tier_color(tier: u32) -> u32 {
+    if tier >= 1u32 && tier <= 13u32 {
+        JSDK_TIER_COLORS[(tier - 1u32).to_u64()]
+    } else {
+        JSDK_WHITE
+    }
+}
+
+priv fn jsdk_tier_voltage(tier: u32) -> i64 {
+    if tier >= 1u32 && tier <= 13u32 {
+        JSDK_TIER_VOLTAGES[(tier - 1u32).to_u64()]
+    } else {
+        0i64
+    }
+}
 priv const JSDK_TT_BG: u32 = 0x100010F0u32
 priv const JSDK_TT_BORDER_TOP: u32 = 0x5000FF50u32
 priv const JSDK_TT_BORDER_BOT: u32 = 0x28007F50u32
@@ -183,6 +221,8 @@ pub enum JeiSdkActionKind {
     CategoryTabPage
     /// Change the recipe modal page within the active category to `index`.
     RecipePage
+    /// Cycle the displayed voltage tier for machine recipe `recipe_id` to tier `index`.
+    CycleRecipeTier
     /// Navigate backward (`Backspace` hint button) in recipe lookup history.
     RecipeBack
     /// Request `[+]` recipe transfer for `recipe_id` (`max == true` for shift-click max craft).
@@ -583,6 +623,10 @@ pub struct JeiSdkRecipeCard {
     pub energy_cap: i64
     /// Forge Energy consumption rate in FE/t (`> 0` shows `"N FE/t"` badge).
     pub energy_per_tick: i64
+    /// Selected machine voltage tier for generic machine cards (`1..13`, `0` = no tier).
+    pub tier: u32
+    /// Minimum machine voltage tier required by this recipe (`1..13`, `0` = no tier).
+    pub min_tier: u32
     /// `true` when this exact recipe is currently bookmarked (tints card and icon).
     pub is_bookmarked: bool
     /// `true` to show the per-recipe `[+]` transfer button.
@@ -640,6 +684,8 @@ pub fn JeiSdkRecipeCard.new(recipe_id: u32, layout: JeiSdkRecipeLayout) -> JeiSd
         energy_cost: 0i64,
         energy_cap: 0i64,
         energy_per_tick: 0i64,
+        tier: 0u32,
+        min_tier: 0u32,
         is_bookmarked: false,
         transfer_visible: true,
         transfer_enabled: true,
@@ -2922,6 +2968,7 @@ priv fn jsdk_card_badge_lines(card: JeiSdkRecipeCard) -> u32 {
     }
     if card.process_ticks > 0u32 && jsdk_resolve_layout(card) == .GenericMachine { items += 1u32 }
     if card.experience_x1000 > 0u32 && jsdk_resolve_layout(card) == .GenericMachine { items += 1u32 }
+    if card.tier > 0u32 { items += 1u32 }
     if items == 0u32 { 0u32 } else if items <= 2u32 { 1u32 } else { 2u32 }
 }
 
@@ -3220,6 +3267,12 @@ priv fn jsdk_draw_recipe_card(
     if card.is_bookmarked {
         jsdk_fill_rect(bg_r, jei_gui_color_rgba(.BookmarkedRecipeOverlay))
     }
+    let card_tier_col: u32 = if card.tier > 0u32 { jsdk_tier_color(card.tier) } else { JSDK_WHITE }
+    let card_hovered: bool = marrow.Ui.hit_test(bg_r)
+    if card.tier > 0u32 && card_hovered {
+        jsdk_fill_rect(bg_r, (card_tier_col & 0xFFFFFF00u32) | 0x22u32)
+        jsdk_frame_1px(bg_r, card_tier_col)
+    }
 
     let lay: JeiSdkRecipeLayout = jsdk_resolve_layout(card)
     let cooking_lay: bool = lay == .Smelting || lay == .Blasting || lay == .Smoking || lay == .Campfire
@@ -3416,8 +3469,9 @@ priv fn jsdk_draw_recipe_card(
         let arr_y: f32 = oy + std.f32.floor(jsdk_max_f32(0.0f32, canvas_h - 16.0f32) * 0.5f32)
         let arr_r: marrow.Rect = marrow.rect(cur_x, arr_y, 22.0f32, 16.0f32)
         let arr_id: str = "jei.recipe.c${card_idx}.arrow"
-        if draw_jei_sprite_sdk(.RecipeArrow, arr_r, JSDK_WHITE) {
-            let _: bool = draw_jei_sprite_animated_sdk(.RecipeArrowFilled, arr_r, .Left, arrow_progress, JSDK_WHITE)
+        let arrow_tint: u32 = if card.tier > 0u32 && card_hovered { card_tier_col } else { JSDK_WHITE }
+        if draw_jei_sprite_sdk(.RecipeArrow, arr_r, arrow_tint) {
+            let _: bool = draw_jei_sprite_animated_sdk(.RecipeArrowFilled, arr_r, .Left, arrow_progress, arrow_tint)
             if jsdk_sense_recipe_arrow(arr_id, arrow_progress, arr_r, card.recipe_id_str, mut tt) {
                 arrow_clicked = true
             }
@@ -3478,7 +3532,8 @@ priv fn jsdk_draw_recipe_card(
     if badge_h > 0.0f32 {
         let bx: f32 = ox
         let by: f32 = oy + canvas_h + 2.0f32
-        let bmax_x: f32 = ox + canvas_w
+        let tier_reserve: f32 = if card.tier > 0u32 { 30.0f32 } else { 0.0f32 }
+        let bmax_x: f32 = ox + canvas_w - tier_reserve
         if card.energy_per_tick > 0i64 {
             let s: str = "${text.format_compact_count(card.energy_per_tick)} FE/t"
             let sw: f32 = jsdk_measure(s) + 4.0f32
@@ -3537,6 +3592,46 @@ priv fn jsdk_draw_recipe_card(
             jsdk_draw_text("", s, bx + 2.0f32, by, JSDK_WHITE, true)
             bx += sw + 2.0f32
             bi += 1u64
+        }
+        if card.tier > 0u32 {
+            let tn: str = jsdk_tier_name(card.tier)
+            let under_min: bool = card.min_tier > 0u32 && card.tier < card.min_tier
+            let lbl: str = if under_min { "${tn}!" } else { tn }
+            let cw: f32 = jsdk_measure(lbl) + 4.0f32
+            let cx: f32 = ox + canvas_w - cw
+            let cy: f32 = if by > oy + canvas_h + 2.0f32 { by } else { oy + canvas_h + 2.0f32 }
+            let cr: marrow.Rect = marrow.rect(cx, cy, cw, 9.0f32)
+            let tcol: u32 = jsdk_tier_color(card.tier)
+            let tid: str = "jei.recipe.c${card_idx}.tier"
+            let tinter: marrow.Interaction = marrow.Ui.sense_ex(
+                tid, marrow.UiRole.Button, "Voltage tier", 0.0f32, false, true, kit_vanilla.snap_rect(cr),
+            )
+            jsdk_fill_rect(cr, (tcol & 0xFFFFFF00u32) | 0x44u32)
+            jsdk_frame_1px(cr, if under_min { 0xFF5555FFu32 } else { tcol })
+            jsdk_draw_text("", lbl, cx + 2.0f32, cy, if under_min { 0xFF8888FFu32 } else { tcol }, true)
+            if tinter.hovered {
+                tt.active = true
+                tt.id = "jei.recipe.tooltip"
+                tt.title = "Voltage tier: ${tn}"
+                tt.mod_name = ""
+                tt.lines.clear()
+                tt.lines.push("Tier voltage: ${jsdk_tier_voltage(card.tier)} EU/t")
+                if under_min && card.min_tier > 0u32 {
+                    tt.lines.push("Requires ${jsdk_tier_name(card.min_tier)} or higher")
+                }
+                tt.lines.push("Click to cycle tier (right-click to go back)")
+            }
+            if (tinter.clicked || tinter.right_clicked) && act.kind == .None {
+                let next: u32 = if tinter.right_clicked {
+                    if card.tier <= 1u32 { 13u32 } else { card.tier - 1u32 }
+                } else {
+                    if card.tier >= 13u32 { 1u32 } else { card.tier + 1u32 }
+                }
+                act.kind = .CycleRecipeTier
+                act.recipe_id = card.recipe_id
+                act.index = next
+                act.surface = JEI_SDK_SURF_RECIPE_MODAL
+            }
         }
     }
 
