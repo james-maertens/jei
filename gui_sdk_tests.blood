@@ -609,6 +609,8 @@ test "jsdkt_recipe_modal_all_layouts_tabs_transfer_highlight_and_stacking" {
     gc.energy_cost = 4000i64
     gc.energy_cap = 16000i64
     gc.energy_per_tick = 20i64
+    gc.tier = 4u32
+    gc.min_tier = 2u32
     gc.process_ticks = 200u32
     gc.experience_x1000 = 500u32
     gc.inputs.push(jsdkt_rslot(700u64, "Salt", 1i64))
@@ -624,6 +626,7 @@ test "jsdkt_recipe_modal_all_layouts_tabs_transfer_highlight_and_stacking" {
     std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
         jsdkt_assert_sharp_and_balanced(st)
         assert jsdkt_has_node(st, "jei.recipe.c0.energy")
+        assert jsdkt_has_node(st, "jei.recipe.c0.tier")
         assert jsdkt_has_node(st, "jei.recipe.c0.itank.0")
         assert jsdkt_has_node(st, "jei.recipe.c0.itank.1")
         assert jsdkt_has_node(st, "jei.recipe.c0.otank.0")

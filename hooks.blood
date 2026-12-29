@@ -2333,6 +2333,7 @@ priv fn jhk_clear_loaded_recipes(mut st: JeiRuntimeState) {
     st.recipes = craft.RecipeIndex.new()
     st.recipe_patterns.clear()
     st.recipe_metas.clear()
+    st.recipe_tiers = Map.new<u32, u32>()
     st.recipe_slot_hints.clear()
     st.mrcp_raw.clear()
     st.categories = RecipeCategoryRegistry.new_extended()
@@ -7852,6 +7853,16 @@ priv fn jhk_resolve_ingredient_display_key(st: JeiRuntimeState, ing: craft.Ingre
     (ing.key_or_tag, false)
 }
 
+priv fn jhk_tier_for_rate(rate: i64) -> u32 {
+    let tier: u32 = 1u32
+    let limit: i64 = 32i64
+    while tier < 13u32 && rate > limit {
+        tier += 1u32
+        limit = limit * 4i64
+    }
+    tier
+}
+
 priv fn jhk_build_sdk_card(
     st: JeiRuntimeState,
     ridx: u64,
@@ -7873,15 +7884,39 @@ priv fn jhk_build_sdk_card(
     }
     card.category = jh_recipe_kind_to_gui_cat(def.kind)
     card.shapeless = def.kind == craft.RecipeKind.Shapeless
-    card.process_ticks = def.duration_ticks
-    card.energy_cost = def.energy_cost
-    card.energy_cap = if def.energy_cost > 0i64 && has_ebar { def.energy_cost } else { 0i64 }
-    card.energy_per_tick = if def.energy_cost > 0i64 && def.duration_ticks > 0u32 {
-        let rate: i64 = def.energy_cost / def.duration_ticks.to_i64()
-        if rate > 0i64 { rate } else { 0i64 }
+    let base_rate: i64 = if def.energy_cost > 0i64 && def.duration_ticks > 0u32 {
+        def.energy_cost / def.duration_ticks.to_i64()
     } else {
         0i64
     }
+    let eff_ticks: u32 = def.duration_ticks
+    let eff_rate: i64 = if base_rate > 0i64 { base_rate } else { 0i64 }
+    let eff_total: i64 = def.energy_cost
+    if sdk_lay == .GenericMachine && def.energy_cost > 0i64 && def.duration_ticks > 0u32 && base_rate > 0i64 {
+        let min_t: u32 = jhk_tier_for_rate(base_rate)
+        let sel_raw: u32 = st.recipe_tiers.get(def.id) ?? min_t
+        let sel: u32 = if sel_raw < 1u32 { 1u32 } else if sel_raw > 13u32 { 13u32 } else { sel_raw }
+        card.min_tier = min_t
+        card.tier = sel
+        if sel >= min_t {
+            let steps: u32 = sel - min_t
+            let n: u32 = 0u32
+            let t64: u64 = def.duration_ticks.to_u64()
+            let d: i64 = base_rate
+            while n < steps && t64 > 1u64 {
+                t64 = t64 / 2u64
+                d = d * 4i64
+                n += 1u32
+            }
+            eff_ticks = t64.to_u32()
+            eff_rate = d
+            eff_total = d * t64.to_i64()
+        }
+    }
+    card.process_ticks = eff_ticks
+    card.energy_per_tick = eff_rate
+    card.energy_cost = eff_total
+    card.energy_cap = if eff_total > 0i64 && has_ebar { eff_total } else { 0i64 }
     card.experience_x1000 = meta.experience_x1000
     if sdk_lay == .Anvil {
         card.anvil_cost_levels = meta.experience_x1000 / 1000u32
@@ -8521,6 +8556,12 @@ priv fn jhk_apply_sdk_action(
         .CategoryTabPage => {
             if box_val.state.recipe_modal.tab_page != act.index {
                 box_val.state.recipe_modal.tab_page = act.index
+                changed = true
+            }
+        }
+        .CycleRecipeTier => {
+            if act.recipe_id != 0u32 && act.index >= 1u32 && act.index <= 13u32 {
+                box_val.state.recipe_tiers.insert(act.recipe_id, act.index)
                 changed = true
             }
         }
