@@ -1,0 +1,468 @@
+{
+  "version": 1,
+  "id": "jei_mb",
+  "title": "JEI multiblock",
+  "description": "Open four multiblocks and inspect the bottom layer of the Great Hall.",
+  "mods": [
+    "jei"
+  ],
+  "mc_versions": [
+    "26.4.1"
+  ],
+  "seed": "0x6D6172726F77",
+  "seed_u64": 120265299357559,
+  "viewport": [
+    1280,
+    720
+  ],
+  "gui_scale": 2,
+  "env": {
+    "ALSOFT_DRIVERS": "null"
+  },
+  "options": {
+    "guiScale": 2,
+    "overrideWidth": 1280,
+    "overrideHeight": 720,
+    "renderClouds": "false",
+    "bobView": false,
+    "pauseOnLostFocus": false
+  },
+  "world": {
+    "name": "jei_mb",
+    "preset": "superflat",
+    "mode": "survival",
+    "cheats": true,
+    "time": 6000,
+    "weather": "clear",
+    "difficulty": "peaceful"
+  },
+  "preamble": [],
+  "steps": [
+    {
+      "method": "POST",
+      "body": {
+        "text": "/give @p minecraft:lodestone 1",
+        "type": "cmd",
+        "wait": true
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "text": "/give @p minecraft:beacon 1",
+        "type": "cmd",
+        "wait": true
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "text": "/give @p minecraft:target 1",
+        "type": "cmd",
+        "wait": true
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "text": "/give @p minecraft:observer 1",
+        "type": "cmd",
+        "wait": true
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 40
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "key": "KeyE",
+        "type": "key",
+        "action": "tap"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 20
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "x": 248,
+        "y": 247,
+        "type": "mouse_move",
+        "space": "gui"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 6
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "key": "KeyR",
+        "type": "key",
+        "action": "tap"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 10
+      },
+      "path": "/wait"
+    },
+    {
+      "type": "click_node",
+      "id_suffix": "jei.recipe.tab.jei_multiblock"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 10
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "x": 60,
+        "y": 200,
+        "type": "mouse_move",
+        "space": "gui"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 12
+      },
+      "path": "/wait"
+    },
+    {
+      "save": "gate.png",
+      "method": "GET",
+      "expect_content_type": "image/png",
+      "path": "/screenshot?stage=final"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "key": "Escape",
+        "type": "key",
+        "action": "tap"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 10
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "x": 266,
+        "y": 247,
+        "type": "mouse_move",
+        "space": "gui"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 6
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "key": "KeyR",
+        "type": "key",
+        "action": "tap"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 10
+      },
+      "path": "/wait"
+    },
+    {
+      "type": "click_node",
+      "id_suffix": "jei.recipe.tab.jei_multiblock"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 10
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "x": 60,
+        "y": 200,
+        "type": "mouse_move",
+        "space": "gui"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 12
+      },
+      "path": "/wait"
+    },
+    {
+      "save": "reactor.png",
+      "method": "GET",
+      "expect_content_type": "image/png",
+      "path": "/screenshot?stage=final"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "key": "Escape",
+        "type": "key",
+        "action": "tap"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 10
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "x": 284,
+        "y": 247,
+        "type": "mouse_move",
+        "space": "gui"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 6
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "key": "KeyR",
+        "type": "key",
+        "action": "tap"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 10
+      },
+      "path": "/wait"
+    },
+    {
+      "type": "click_node",
+      "id_suffix": "jei.recipe.tab.jei_multiblock"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 10
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "x": 60,
+        "y": 200,
+        "type": "mouse_move",
+        "space": "gui"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 12
+      },
+      "path": "/wait"
+    },
+    {
+      "save": "cube.png",
+      "method": "GET",
+      "expect_content_type": "image/png",
+      "path": "/screenshot?stage=final"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "key": "Escape",
+        "type": "key",
+        "action": "tap"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 10
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "x": 302,
+        "y": 247,
+        "type": "mouse_move",
+        "space": "gui"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 6
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "key": "KeyR",
+        "type": "key",
+        "action": "tap"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 10
+      },
+      "path": "/wait"
+    },
+    {
+      "type": "click_node",
+      "id_suffix": "jei.recipe.tab.jei_multiblock"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 10
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "x": 60,
+        "y": 200,
+        "type": "mouse_move",
+        "space": "gui"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 12
+      },
+      "path": "/wait"
+    },
+    {
+      "save": "hall.png",
+      "method": "GET",
+      "expect_content_type": "image/png",
+      "path": "/screenshot?stage=final"
+    },
+    {
+      "type": "click_node",
+      "id_suffix": "jei.recipe.c0.layer"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 10
+      },
+      "path": "/wait"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "x": 60,
+        "y": 200,
+        "type": "mouse_move",
+        "space": "gui"
+      },
+      "path": "/act"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "frames": 15
+      },
+      "path": "/wait"
+    },
+    {
+      "save": "floor.png",
+      "method": "GET",
+      "expect_content_type": "image/png",
+      "path": "/screenshot?stage=final"
+    },
+    {
+      "method": "GET",
+      "expect_json": {
+        "quarantined_count": 0,
+        "failed_mods": 0,
+        "trap_count": 0
+      },
+      "path": "/state"
+    },
+    {
+      "method": "POST",
+      "body": {
+        "type": "quit"
+      },
+      "path": "/act"
+    }
+  ],
+  "assertions": []
+}

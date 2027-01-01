@@ -61,6 +61,10 @@ test "multiblock preview uploads the chosen layer, turns, zooms and steps layers
     let th: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.light()
     assert jei_open_recipes_for(mut st, k_ctrl)
     st.last_now_ms = 1000u64
+    // Nothing is uploaded until the page is known.
+    provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st) }
+    assert st.multiblocks[0u64].uploaded == 0u32
+    jmb_set_shown(mut st, JEI_MULTIBLOCK_RECIPE_ID_BASE)
     provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st) }
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
         assert s.block_scene.scenes.len() == 1u64 && s.block_scene.scenes[0u64].block_count == 11u32
@@ -105,6 +109,13 @@ test "multiblock preview uploads the chosen layer, turns, zooms and steps layers
     zoom.flags = JEI_SDK_ACT_FLAG_PREV
     jmb_apply_view_action(mut st, zoom, 110.0f32, 400.0f32)
     assert st.multiblock_view.zoom > 1.0f32 && !st.multiblock_view.dragging
+    let pan: JeiGuiSdkAction = JeiGuiSdkAction.none()
+    pan.kind = .PanMultiblock
+    st.multiblock_view.zoom = 2.0f32
+    jmb_apply_view_action(mut st, pan, 100.0f32, 100.0f32)
+    jmb_apply_view_action(mut st, pan, 110.0f32, 80.0f32)
+    assert st.multiblock_view.pan_x == 5.0f32 && st.multiblock_view.pan_y == 0.0f32 - 10.0f32
+    assert st.multiblock_view.yaw == yaw1 + 10.0f32
 
     // Closing the modal resets the camera and frees the scene.
     close_active_modal(mut st)
@@ -145,6 +156,9 @@ test "multiblock assets load through the live hooks and draw in the recipe modal
         } else {
             assert false
         }
+        // The first frame opens the page, the next one has its preview.
+        on_hud_2d()
+        marrow.sim_advance_frame(sim)
         jvl_t_clear_frame_all(sim)
         on_hud_2d()
         let view: marrow.Rect = std.sync.Shared.with_mutex<marrow.SimState, marrow.Rect>(sim, |mut s: marrow.SimState| -> marrow.Rect {
@@ -180,4 +194,79 @@ test "multiblock preview is cut short only for a tooltip that flips above the po
     assert jmb_clip_height(r, 186.0f32, 360.0f32, 1u64) == 80.0f32
     assert jmb_clip_height(r, 190.0f32, 200.0f32, 1u64) == 42.0f32
     assert jmb_clip_height(r, 185.0f32, 190.0f32, 9u64) == 1.0f32
+}
+
+/// A `w`x`h`x`l` structure of `gtceu:firebricks`; `mode` 0 solid, 1 every other block.
+priv fn jmbt_big(w: u64, h: u64, l: u64, mode: u32) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"multiblocks\":[{\"id\":\"gtceu:big\",\"controller\":\"gtceu:furnace\",\"key\":{\"B\":\"gtceu:firebricks\"},\"layers\":[")
+    let y: u64 = 0u64
+    while y < h {
+        b.push_str(if y == 0u64 { "[" } else { ",[" })
+        let z: u64 = 0u64
+        while z < l {
+            b.push_str(if z == 0u64 { "\"" } else { ",\"" })
+            let x: u64 = 0u64
+            while x < w {
+                b.push_str(if mode == 0u32 || (x + y + z) % 2u64 == 0u64 { "B" } else { " " })
+                x += 1u64
+            }
+            b.push_str("\"")
+            z += 1u64
+        }
+        b.push_str("]")
+        y += 1u64
+    }
+    b.push_str("]}]}")
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "huge multiblocks drop hidden blocks, then detail, but never in a single layer" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jsdkt_new_sim(640i32, 480i32)
+    defer marrow.sim_close(move sim)
+    jmbt_register_blocks(sim)
+
+    // 125,000 solid blocks: only the outer shell is uploaded, but all are counted.
+    let st: JeiRuntimeState = jmbt_state()
+    let solid: Vec<u8> = jmbt_big(50u64, 50u64, 50u64, 0u32)
+    assert jei_apply_multiblocks(mut st, solid.view_of()) == 1u32
+    assert st.multiblocks[0u64].cells.len() == 125000u64
+    assert st.recipes.ingredients[0u64].count == 125000i64
+    jmb_set_shown(mut st, JEI_MULTIBLOCK_RECIPE_ID_BASE)
+    st.recipe_modal.visible = true
+    provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st) }
+    assert st.multiblocks[0u64].scene_ready
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        assert s.block_scene.scenes[0u64].block_count == 14408u32
+    })
+
+    // 108,000 blocks that are all visible are merged 2x2x2; a layer is drawn in full.
+    let st2: JeiRuntimeState = jmbt_state()
+    let open: Vec<u8> = jmbt_big(60u64, 60u64, 60u64, 1u32)
+    assert jei_apply_multiblocks(mut st2, open.view_of()) == 1u32
+    jmb_set_shown(mut st2, JEI_MULTIBLOCK_RECIPE_ID_BASE)
+    st2.recipe_modal.visible = true
+    provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st2) }
+    assert st2.multiblocks[0u64].detail == 2u32 && st2.multiblocks[0u64].scene_ready
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        assert s.block_scene.scenes[0u64].block_count == 27000u32
+    })
+    st2.multiblocks[0u64].layer = 30u32
+    provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st2) }
+    assert st2.multiblocks[0u64].detail == 1u32 && st2.multiblocks[0u64].scene_ready
+
+    // The edge limit.
+    let st3: JeiRuntimeState = jmbt_state()
+    let long: Vec<u8> = jmbt_big(256u64, 1u64, 2u64, 0u32)
+    let over: Vec<u8> = jmbt_big(257u64, 1u64, 2u64, 0u32)
+    assert jei_apply_multiblocks(mut st3, over.view_of()) == 0u32
+    assert jei_apply_multiblocks(mut st3, long.view_of()) == 1u32
+}
+
+test "multiblock layers step by one or ten and wrap" {
+    assert jmb_step_layer(0u32, 64u32, 1u32, false) == 1u32
+    assert jmb_step_layer(64u32, 64u32, 1u32, false) == 0u32
+    assert jmb_step_layer(0u32, 64u32, 1u32, true) == 64u32
+    assert jmb_step_layer(5u32, 64u32, 10u32, true) == 60u32
+    assert jmb_step_layer(1u32, 4u32, 10u32, false) == 1u32
 }

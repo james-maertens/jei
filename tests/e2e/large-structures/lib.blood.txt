@@ -1,0 +1,131 @@
+namespace mbbigtest
+
+pub fn on_init() needs { marrow.Core } { marrow.Core.log(marrow.LogLevel.Info, "mbbigtest: ready") }
+
+fn gate(x: i32, y: i32, z: i32) -> u8 {
+    let dx: i32 = x - 31i32
+    let dy: i32 = y - 34i32
+    let d2: i32 = dx * dx + dy * dy
+    let dz: i32 = if z > 5i32 { z - 5i32 } else { 5i32 - z }
+    if x == 31i32 && y == 3i32 && z == 0i32 { return 'X' }
+    if y < 4i32 {
+        let edge: i32 = 3i32 - y
+        if x < 4i32 - edge || x > 58i32 + edge { return ' ' }
+        return if (x + z) % 4i32 == 0i32 { 'P' } else if y == 3i32 { 'S' } else { 'D' }
+    }
+    if dz <= 2i32 && d2 <= 30i32 * 30i32 && d2 >= 24i32 * 24i32 {
+        let ax: i32 = if dx < 0i32 { 0i32 - dx } else { dx }
+        let chev: bool = (ax <= 2i32 && dy > 0i32) || (dy >= -2i32 && dy <= 2i32)
+            || (ax - dy <= 2i32 && dy - ax <= 2i32) || (ax + dy <= 2i32 && ax + dy >= -2i32)
+        if chev && d2 >= 27i32 * 27i32 { return 'C' }
+        if d2 >= 28i32 * 28i32 || d2 <= 25i32 * 25i32 { return 'B' }
+        return if dz == 2i32 { 'R' } else { 'K' }
+    }
+    if dz == 0i32 && d2 < 24i32 * 24i32 { return 'G' }
+    ' '
+}
+
+fn reactor(x: i32, y: i32, z: i32) -> u8 {
+    let dx: i32 = x - 50i32
+    let dz: i32 = z - 50i32
+    let r2: i32 = dx * dx + dz * dz
+    if y == 0i32 {
+        if r2 > 50i32 * 50i32 { return ' ' }
+        let pat: str = "abcdefgh"
+        return pat.byte(((r2 / 90i32) % 8i32).to_u64())
+    }
+    if x == 50i32 && z == 2i32 && y == 1i32 { return 'X' }
+    let dy: i32 = y - 22i32
+    let s: i32 = r2 + dy * dy
+    if s <= 196i32 && s > 144i32 { return 'G' }
+    if s <= 64i32 { return if s > 36i32 { 'i' } else if s > 16i32 { 'j' } else { 'k' } }
+    // Torus.
+    let q: i32 = std.f64.sqrt(r2.to_f64()).to_i32() - 32i32
+    let t: i32 = q * q + dy * dy
+    if t <= 36i32 && t > 20i32 { return if (dx * dz) % 7i32 == 0i32 { 'l' } else { 'm' } }
+    if t <= 9i32 { return if t > 3i32 { 'n' } else { 'o' } }
+    // Eight towers.
+    let ax: i32 = if dx < 0i32 { 0i32 - dx } else { dx }
+    let az: i32 = if dz < 0i32 { 0i32 - dz } else { dz }
+    let hi: i32 = if ax > az { ax } else { az }
+    let lo: i32 = if ax > az { az } else { ax }
+    if (hi >= 41i32 && hi <= 45i32 && lo <= 2i32) || (hi >= 28i32 && hi <= 32i32 && lo >= 28i32 && lo <= 32i32) {
+        return if y % 8i32 == 0i32 { 'p' } else if y > 46i32 { 'q' } else if y % 8i32 == 4i32 { 'r' } else { 's' }
+    }
+    ' '
+}
+
+fn shell(x: i32, y: i32, z: i32, w: i32, h: i32, l: i32) -> u8 {
+    if x == w / 2i32 && y == 1i32 && z == 0i32 { return 'X' }
+    let e: i32 = (if x == 0i32 || x == w - 1i32 { 1i32 } else { 0i32 }) + (if y == 0i32 || y == h - 1i32 { 1i32 } else { 0i32 })
+        + (if z == 0i32 || z == l - 1i32 { 1i32 } else { 0i32 })
+    if e == 0i32 { return ' ' }
+    if e > 1i32 || x % 16i32 == 0i32 || y % 16i32 == 0i32 || z % 16i32 == 0i32 { 'D' } else { 'S' }
+}
+
+fn add(mut b: std.bytes.Bytes, kind: u32, title: str, ctrl: str, w: i32, h: i32, l: i32) {
+    if kind > 0u32 { b.push_str(",") }
+    b.push_str("{\"id\":\"mbbigtest:${kind}\",\"title\":\"${title}\",\"controller\":\"${ctrl}\",\"key\":{\"X\":\"${ctrl}\"")
+    let keys: str = "PSDCBRKGabcdefghijklmnopqrs"
+    let blocks: [str; 27] = [
+        "kubejs:runic_pathway_casing", "kubejs:runic_stabilization_casing", "kubejs:superalloy_casing", "kubejs:magmada_alloy_coil_block",
+        "kubejs:core_casing", "kubejs:abyssal_alloy_coil_block", "kubejs:rhenotax_coil", "kubejs:draco_resilient_fusion_glass",
+        "kubejs:peek_casing", "kubejs:nyanium_firebox_casing", "kubejs:superalloy_casing", "kubejs:pallaridium_firebox_casing",
+        "kubejs:runic_transportation_casing", "kubejs:enriched_naquadah_firebox_casing", "kubejs:stainless_steel_firebox_casing",
+        "kubejs:draco_ware_casing", "kubejs:zalloy_coil_block", "kubejs:magmada_alloy_coil_block", "kubejs:abyssal_alloy_coil_block",
+        "kubejs:draneko_casing", "kubejs:noble_mixing_casing", "kubejs:rhenotax_coil", "kubejs:laser_casing",
+        "kubejs:enriched_naquadah_heat_escape_casing", "minecraft:sea_lantern", "kubejs:nyanium_heat_escape_casing", "kubejs:quake_proof_casing",
+    ]
+    let k: u64 = 0u64
+    while k < 27u64 {
+        b.push_str(",\"")
+        b.push_byte(keys.byte(k))
+        b.push_str("\":\"${blocks[k]}\"")
+        k += 1u64
+    }
+    b.push_str("},\"layers\":[")
+    let y: i32 = 0i32
+    while y < h {
+        b.push_str(if y == 0i32 { "[" } else { ",[" })
+        let z: i32 = 0i32
+        while z < l {
+            b.push_str(if z == 0i32 { "\"" } else { ",\"" })
+            let x: i32 = 0i32
+            while x < w {
+                b.push_byte(if kind == 0u32 { gate(x, y, z) } else if kind == 1u32 { reactor(x, y, z) } else { shell(x, y, z, w, h, l) })
+                x += 1i32
+            }
+            b.push_str("\"")
+            z += 1i32
+        }
+        b.push_str("]")
+        y += 1i32
+    }
+    b.push_str("]}")
+}
+
+pub fn build_json() -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"multiblocks\":[")
+    add(mut b, 0u32, "Giant Stargate", "minecraft:lodestone", 63i32, 66i32, 11i32)
+    add(mut b, 1u32, "Reactor Complex", "minecraft:beacon", 101i32, 50i32, 101i32)
+    add(mut b, 2u32, "128 Cube", "minecraft:target", 128i32, 128i32, 128i32)
+    add(mut b, 3u32, "Great Hall", "minecraft:observer", 256i32, 64i32, 256i32)
+    b.push_str("]}")
+    std.bytes.Bytes.into_vec(move b)
+}
+
+pub fn build_mbbigtest_mcnt_clot() -> Vec<u8> {
+    let clot: pack.ClotBuilder = pack.ClotBuilder.new()
+    let _: u32 = clot.add_mod("mbbigtest", "0.1.0", 2u8, 0u64, 1u64)
+    let topo: [u16; 1] = [0u16]
+    clot.set_topo_order(topo)
+    let js: Vec<u8> = build_json()
+    clot.add_asset("marrow:jei/multiblocks/kubejs", std.text.from_utf8_lossy(js.view_of()))
+    clot.finish()
+}
+
+test "json builds" {
+    let js: Vec<u8> = build_json()
+    assert js.len() > 6000000u64
+}

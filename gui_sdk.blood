@@ -227,6 +227,8 @@ pub enum JeiSdkActionKind {
     CycleMultiblockLayer
     /// The multiblock preview of `recipe_id` is held and follows the pointer.
     OrbitMultiblock
+    /// The multiblock preview of `recipe_id` is held with the right button and moves with the pointer.
+    PanMultiblock
     /// Zoom the multiblock preview (`JEI_SDK_ACT_FLAG_PREV` in, `JEI_SDK_ACT_FLAG_NEXT` out).
     ZoomMultiblock
     /// Navigate backward (`Backspace` hint button) in recipe lookup history.
@@ -3003,7 +3005,7 @@ priv fn jsdk_animated_burn(tick: u64, card_idx: u32) -> f32 {
 priv fn jsdk_card_canvas_size(card: JeiSdkRecipeCard) -> (f32, f32) {
     let lay: JeiSdkRecipeLayout = jsdk_resolve_layout(card)
     if lay == .Multiblock {
-        return jmb_canvas_size()
+        return (card.scene.canvas_w, card.scene.canvas_h)
     }
     match jsdk_layout_screen_id(lay) {
         .Some(sid) => {
@@ -4196,7 +4198,8 @@ priv fn jsdk_render_recipe_modal_inner(
                 let coy: f32 = body_y + cpad + row.to_f32() * (outer_h + stack_gap)
                 if card.layout == .Multiblock {
                     jmb_draw_card(
-                        th, card, rel, cox, coy, view.active_category_hash, view.show_advanced_tooltips, mut act, mut tt,
+                        th, card, rel, cox, coy, view.active_category_hash, view.show_advanced_tooltips, shift,
+                        mut act, mut tt,
                     )
                 } else {
                     jsdk_draw_recipe_card(

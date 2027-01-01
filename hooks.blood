@@ -8193,6 +8193,10 @@ priv fn jhk_build_sdk_recipe_modal_view(
     let view: JeiSdkRecipeModalView = JeiSdkRecipeModalView.from_legacy(st.recipe_modal)
     view.width = cfg.recipe_gui_width.to_f32()
     view.height = cfg.recipe_gui_height.to_f32()
+    let is_mb: bool = st.recipe_modal.active_category_hash == recipe_type_hash(JEI_MULTIBLOCK_CATEGORY)
+    if is_mb {
+        view.width = jmb_modal_width(jsdk_pos_or(view.width, 198.0f32), vw)
+    }
     view.max_columns = if cfg.max_recipe_gui_cols > 0i32 {
         jsdk_clamp_recipe_cols(cfg.max_recipe_gui_cols.to_u32())
     } else {
@@ -8238,7 +8242,6 @@ priv fn jhk_build_sdk_recipe_modal_view(
     }
 
     let sample: JeiSdkRecipeCard = jhk_build_sdk_card(st, cat_rids[0u64], canon_hash, target_key)
-    let (sample_cw, sample_ch): (f32, f32) = jsdk_card_canvas_size(sample)
     let sample_bh: f32 = jsdk_card_badge_lines(sample).to_f32() * JSDK_BADGE_ROW_H
     let pref_w: i32 = jsdk_pos_or(view.width, 198.0f32).to_i32()
     let max_h: i32 = jsdk_pos_or(view.height, 350.0f32).to_i32()
@@ -8250,6 +8253,12 @@ priv fn jhk_build_sdk_recipe_modal_view(
     let sbtn: f32 = JEI_RECIPES_SMALL_BTN_SIZE.to_f32()
     let iw: f32 = jsdk_max_f32(modal.w - bpad * 2.0f32, 0.0f32)
     let body_h: f32 = jsdk_max_f32(modal.h - bpad * 2.0f32 - sbtn * 2.0f32 - 8.0f32, 0.0f32)
+    // Leave room for the tab strip, which can push the window down, and for the back hint.
+    let mb_h: f32 = body_h - 12.0f32 - jsdk_max_f32(0.0f32, (JEI_TAB_HEIGHT - JEI_TAB_GUI_OVERLAP + 2i32).to_f32() - modal.y)
+    if is_mb {
+        jmb_fit_canvas(mut sample.scene, iw, mb_h)
+    }
+    let (sample_cw, sample_ch): (f32, f32) = jsdk_card_canvas_size(sample)
     let side_btn_w: f32 = (JEI_RECIPE_BUTTON_SIZE + JEI_RECIPE_BUTTON_SPACING).to_f32()
     let outer_w: f32 = sample_cw + cpad * 2.0f32 + side_btn_w
     let outer_h: f32 = sample_ch + sample_bh + cpad * 2.0f32
@@ -8283,6 +8292,9 @@ priv fn jhk_build_sdk_recipe_modal_view(
     while ri < hi {
         let built: JeiSdkRecipeCard = jhk_build_sdk_card(st, cat_rids[ri], canon_hash, target_key)
         jhk_apply_card_missing_flash(mut built, flash_recipe_id, flash_mask, flash_count)
+        if is_mb {
+            jmb_fit_canvas(mut built.scene, iw, mb_h)
+        }
         view.recipes.push(move built)
         ri += 1u64
     }
@@ -8585,6 +8597,7 @@ priv fn jhk_apply_sdk_action(
             }
         }
         .OrbitMultiblock => {}
+        .PanMultiblock => {}
         .ZoomMultiblock => {}
         .RecipePage => {
             box_val.recipe_modal_page = act.index
@@ -8999,6 +9012,12 @@ priv fn jhk_render_hud_frame(
     if box_val.state.dag_modal.visible {
         md_view.visible = false
     }
+    let shown_mb: u32 = if md_view.visible && md_view.recipes.len() > 0u64 && md_view.recipes[0u64].layout == .Multiblock {
+        md_view.recipes[0u64].recipe_id
+    } else {
+        0u32
+    }
+    jmb_set_shown(mut box_val.state, shown_mb)
     if box_val.config_screen.open {
         // The host draws structure previews over all other UI, the config screen included.
         let ci: u64 = 0u64
