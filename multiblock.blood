@@ -1,0 +1,632 @@
+namespace jei
+
+// Data-driven multiblock structure pages for JEI.
+//
+// A mod ships one UTF-8 JSON asset at `marrow:jei/multiblocks/<namespace>`:
+//
+//   {"multiblocks":[
+//     {"id":"gtceu:primitive_blast_furnace",
+//      "title":"Primitive Blast Furnace",
+//      "controller":"gtceu:primitive_blast_furnace",
+//      "key":{"B":"gtceu:firebricks","C":"gtceu:primitive_blast_furnace[facing=north]"},
+//      "layers":[["BBB","B B","BBB"], ["BCB","B B","BBB"]]}
+//   ]}
+//
+// `layers` runs bottom to top, rows run north to south and characters run west to east. A space
+// is an empty cell. Every other character needs a `key` entry naming a block state. Malformed
+// records are skipped.
+//
+// Each structure becomes one entry of the `jei:multiblock` category whose ingredients are its
+// blocks. It has no outputs, so the recipe tree and bookmark totals never treat a structure as a
+// way to craft its controller; `R` on the controller finds it through `jmb_find_recipe`.
+
+/// Prefix of per-namespace multiblock assets (`marrow:jei/multiblocks/<namespace>`).
+pub const JEI_MULTIBLOCK_PATH_PREFIX: str = "marrow:jei/multiblocks/"
+
+/// Recipe category ID shared by every multiblock structure page.
+pub const JEI_MULTIBLOCK_CATEGORY: str = "jei:multiblock"
+
+/// Recipe ID of the first loaded structure; later structures count up from it.
+pub const JEI_MULTIBLOCK_RECIPE_ID_BASE: u32 = 0x4D42_0000u32
+
+/// Longest accepted structure edge in blocks.
+pub const JEI_MULTIBLOCK_MAX_EDGE: u64 = 64u64
+
+priv const JMB_MAX_STRUCTURES: u64 = 1024u64
+priv const JMB_DEFAULT_YAW: f32 = 215.0f32
+priv const JMB_DEFAULT_PITCH: f32 = 24.0f32
+priv const JMB_SPIN_DEG_PER_MS: f32 = 0.02f32
+priv const JMB_CANVAS_W: f32 = 160.0f32
+priv const JMB_VIEW_Y: f32 = 11.0f32
+priv const JMB_VIEW_H: f32 = 80.0f32
+priv const JMB_TOOLTIP_GAP: f32 = 12.0f32
+priv const JMB_SLOT_COLS: u64 = 8u64
+priv const JMB_SLOT_ROWS: u64 = 2u64
+
+/// One non-empty cell of a structure; `state` indexes `JeiMultiblock.states`.
+@derive(Copy)
+pub struct JeiMultiblockCell {
+    pub x: i16
+    pub y: i16
+    pub z: i16
+    pub state: u32
+}
+
+/// One loaded multiblock structure.
+pub struct JeiMultiblock {
+    pub id: str
+    pub title: str
+    /// Canonical item key of the controller block.
+    pub controller: u64
+    pub width: u32
+    pub height: u32
+    pub length: u32
+    /// Distinct block states, with the item key of each in `state_items`.
+    pub states: Vec<str>
+    pub state_items: Vec<u64>
+    pub cells: Vec<JeiMultiblockCell>
+    /// Layer shown in the preview: `0` for the whole structure, otherwise `1..=height`.
+    pub layer: u32
+    /// `layer + 1` of the uploaded scene, `0` when none was uploaded since the modal opened.
+    pub uploaded: u32
+    /// Whether the uploaded scene has at least one known block.
+    pub scene_ready: bool
+}
+
+/// Camera of the structure preview, shared by all structure pages.
+@derive(Copy)
+pub struct JeiMultiblockView {
+    pub yaw: f32
+    pub pitch: f32
+    pub zoom: f32
+    /// Turns slowly until the player drags the preview.
+    pub spinning: bool
+    pub dragging: bool
+    pub last_x: f32
+    pub last_y: f32
+    pub last_ms: u64
+}
+
+/// Returns the camera used whenever a recipe modal opens (controller side in view).
+pub fn JeiMultiblockView.new() -> JeiMultiblockView {
+    JeiMultiblockView {
+        yaw: JMB_DEFAULT_YAW, pitch: JMB_DEFAULT_PITCH, zoom: 1.0f32,
+        spinning: true, dragging: false, last_x: 0.0f32, last_y: 0.0f32, last_ms: 0u64,
+    }
+}
+
+/// Preview data carried by a `Multiblock` recipe card.
+@derive(Copy)
+pub struct JeiMultiblockScene {
+    /// Retained scene handle, `0` when there is nothing to draw.
+    pub scene_id: u32
+    pub layer: u32
+    pub width: u32
+    pub height: u32
+    pub length: u32
+    pub yaw: f32
+    pub pitch: f32
+    pub zoom: f32
+}
+
+/// Returns the empty preview used by all other recipe cards.
+pub fn JeiMultiblockScene.empty() -> JeiMultiblockScene {
+    JeiMultiblockScene {
+        scene_id: 0u32, layer: 0u32, width: 0u32, height: 0u32, length: 0u32,
+        yaw: 0.0f32, pitch: 0.0f32, zoom: 1.0f32,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Loading
+// ---------------------------------------------------------------------------
+
+/// Returns the pack asset path for `ns`'s multiblock structures.
+pub fn jei_multiblock_path(ns: str) -> str {
+    "${JEI_MULTIBLOCK_PATH_PREFIX}${ns}"
+}
+
+priv fn jmb_next(mut it: std.json.Cursor) -> Option<std.json.Cursor> {
+    try {
+        it.next_elem()?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+}
+
+/// Item ID of a block state string: everything before `[`.
+priv fn jmb_item_id(state: str) -> str {
+    let raw: [u8] = state
+    let i: u64 = 0u64
+    while i < raw.len() && raw[i] != '[' {
+        i += 1u64
+    }
+    std.text.from_utf8_lossy(raw[0u64..i])
+}
+
+priv fn jmb_state_index(mut mb: JeiMultiblock, state: str) -> u32 {
+    let i: u64 = 0u64
+    while i < mb.states.len() {
+        if mb.states[i] == state {
+            return i.to_u32()
+        }
+        i += 1u64
+    }
+    mb.states.push(state.clone())
+    mb.state_items.push(content.canonical_parse_hash(jmb_item_id(state)))
+    i.to_u32()
+}
+
+priv fn jmb_parse(rec: std.json.Cursor) -> Option<JeiMultiblock> {
+    let id: str = jcm_str_field(rec, "id")
+    let controller: str = jcm_str_field(rec, "controller")
+    if id.len() == 0u64 || controller.len() == 0u64 {
+        return .None
+    }
+    let .Some(key) = jcm_opt_field(rec, "key") else { return .None }
+    let .Some(layers) = jcm_opt_field(rec, "layers") else { return .None }
+    if !jcm_is_kind(key, .Object) || !jcm_is_kind(layers, .Array) {
+        return .None
+    }
+    let title: str = jcm_str_field(rec, "title")
+    let mb: JeiMultiblock = JeiMultiblock {
+        id: id.clone(), title: if title.len() > 0u64 { title } else { id.clone() },
+        controller: content.canonical_parse_hash(controller),
+        width: 0u32, height: 0u32, length: 0u32,
+        states: Vec.new<str>(), state_items: Vec.new<u64>(), cells: Vec.new<JeiMultiblockCell>(),
+        layer: 0u32, uploaded: 0u32, scene_ready: false,
+    }
+    let y: u64 = 0u64
+    while jmb_next(mut layers) is .Some(layer) {
+        if y >= JEI_MULTIBLOCK_MAX_EDGE || !jcm_is_kind(layer, .Array) {
+            return .None
+        }
+        let rows: std.json.Cursor = layer
+        let z: u64 = 0u64
+        while jmb_next(mut rows) is .Some(row_c) {
+            let row_s: str = jcm_elem_str(row_c)
+            let row: [u8] = row_s
+            if y == 0u64 && z == 0u64 {
+                mb.width = row.len().to_u32()
+            }
+            if z >= JEI_MULTIBLOCK_MAX_EDGE || row.len() == 0u64 || row.len() > JEI_MULTIBLOCK_MAX_EDGE
+                || row.len() != mb.width.to_u64()
+            {
+                return .None
+            }
+            let x: u64 = 0u64
+            while x < row.len() {
+                if row[x] != ' ' {
+                    let state: str = jcm_str_field(key, std.text.from_utf8_lossy(row[x..x + 1u64]))
+                    if state.len() == 0u64 {
+                        return .None
+                    }
+                    let si: u32 = jmb_state_index(mut mb, state)
+                    mb.cells.push(JeiMultiblockCell { x: x.to_i16(), y: y.to_i16(), z: z.to_i16(), state: si })
+                }
+                x += 1u64
+            }
+            z += 1u64
+        }
+        if y == 0u64 {
+            mb.length = z.to_u32()
+        }
+        if z != mb.length.to_u64() {
+            return .None
+        }
+        y += 1u64
+    }
+    mb.height = y.to_u32()
+    if mb.cells.len() == 0u64 {
+        return .None
+    }
+    .Some(move mb)
+}
+
+/// The blocks a structure needs, one ingredient per item in order of first use.
+priv fn jmb_ingredients(mb: JeiMultiblock) -> Vec<craft.Ingredient> {
+    let keys: Vec<u64> = Vec.new<u64>()
+    let counts: Vec<i64> = Vec.new<i64>()
+    let i: u64 = 0u64
+    while i < mb.cells.len() {
+        let k: u64 = mb.state_items[mb.cells[i].state.to_u64()]
+        let j: u64 = 0u64
+        while j < keys.len() && keys[j] != k {
+            j += 1u64
+        }
+        if j == keys.len() {
+            keys.push(k)
+            counts.push(0i64)
+        }
+        counts[j] = counts[j] + 1i64
+        i += 1u64
+    }
+    let out: Vec<craft.Ingredient> = Vec.with_capacity<craft.Ingredient>(keys.len())
+    i = 0u64
+    while i < keys.len() {
+        out.push(craft.Ingredient.item(keys[i], counts[i]))
+        i += 1u64
+    }
+    out
+}
+
+/// Parses a multiblock JSON document and adds every valid structure, returning how many were added.
+/// Call `jei_rebuild_catalog` afterwards to index them.
+pub fn jei_apply_multiblocks(mut st: JeiRuntimeState, raw: [u8]) -> u32 {
+    if raw.len() == 0u64 {
+        return 0u32
+    }
+    let root: std.json.Cursor = std.json.Cursor.new(raw)
+    if !jcm_is_kind(root, .Object) {
+        return 0u32
+    }
+    let .Some(list) = jcm_opt_field(root, "multiblocks") else { return 0u32 }
+    if !jcm_is_kind(list, .Array) {
+        return 0u32
+    }
+    let added: u32 = 0u32
+    while jmb_next(mut list) is .Some(rec) {
+        if st.multiblocks.len() >= JMB_MAX_STRUCTURES {
+            break
+        }
+        if !jcm_is_kind(rec, .Object) {
+            continue
+        }
+        let parsed: Option<JeiMultiblock> = jmb_parse(rec)
+        let .Some(mb) = parsed else { continue }
+        let dup: bool = false
+        let i: u64 = 0u64
+        while i < st.multiblocks.len() {
+            if st.multiblocks[i].id == mb.id {
+                dup = true
+            }
+            i += 1u64
+        }
+        if dup {
+            continue
+        }
+        if st.multiblocks.len() == 0u64 {
+            let none: [str; 0] = []
+            let _: Option<u32> = RecipeCategoryRegistry.apply_metadata(
+                mut st.categories, JEI_MULTIBLOCK_CATEGORY, "Multiblock Structure", jcm_str_field(rec, "controller"), none,
+            )
+        }
+        jh_sync_recipe_patterns_len(mut st)
+        let ins: Vec<craft.Ingredient> = jmb_ingredients(mb)
+        let outs: [craft.Output; 0] = []
+        let ridx: u32 = craft.RecipeIndex.add_recipe(
+            mut st.recipes, JEI_MULTIBLOCK_RECIPE_ID_BASE + st.multiblocks.len().to_u32(), craft.RecipeKind.Custom,
+            0u32, 0u32, 0i64, 0i16, ins.view_of(), outs, mb.id,
+        )
+        if ridx == craft.RECIPE_INVALID_INDEX {
+            continue
+        }
+        st.recipe_patterns.push(.None)
+        st.recipe_metas.push(RecipeMeta {
+            cat_hash: recipe_type_hash(JEI_MULTIBLOCK_CATEGORY)
+            recipe_type: craft.mrcp_type_from_recipe_kind(craft.RecipeKind.Custom)
+            experience_x1000: 0u32
+            slot_hint_off: 0u32
+            slot_hint_len: 0u16
+        })
+        st.multiblocks.push(move mb)
+        added += 1u32
+    }
+    added
+}
+
+/// Loads `marrow:jei/multiblocks/<namespace>` for every namespace in the catalog.
+pub fn jei_load_multiblock_assets(mut st: JeiRuntimeState) -> u32 needs { marrow.Assets } {
+    let seen: Map<str, bool> = Map.new<str, bool>()
+    let added: u32 = 0u32
+    let i: u64 = 0u64
+    while i < st.catalog.entries.len() {
+        let ns: str = st.catalog.entries[i].mod_id.clone()
+        i += 1u64
+        if ns.len() == 0u64 || seen.get_view(ns).is_some() {
+            continue
+        }
+        seen.insert(ns.clone(), true)
+        let ph: u64 = content.id_hash_full(jei_multiblock_path(ns))
+        let probe: [u8; 0] = []
+        let needed: i64 = marrow.Assets.read_asset(ph, mut probe)
+        if needed <= 0i64 || needed > JEI_CATEGORY_META_MAX_BYTES {
+            continue
+        }
+        let buf: Vec<u8> = Vec.filled<u8>(needed.to_u64(), 0u8)
+        if marrow.Assets.read_asset(ph, mut buf.view_of_mut()) == needed {
+            added += jei_apply_multiblocks(mut st, buf.view_of())
+        }
+    }
+    added
+}
+
+// ---------------------------------------------------------------------------
+// Lookups
+// ---------------------------------------------------------------------------
+
+/// Index into `st.multiblocks` for a structure's recipe ID.
+@budget(max_heap_allocs: 0)
+pub fn jmb_index_of(st: JeiRuntimeState, recipe_id: u32) -> Option<u64> {
+    if recipe_id < JEI_MULTIBLOCK_RECIPE_ID_BASE {
+        return .None
+    }
+    let i: u64 = (recipe_id - JEI_MULTIBLOCK_RECIPE_ID_BASE).to_u64()
+    if i < st.multiblocks.len() { .Some(i) } else { .None }
+}
+
+/// Recipe ID of the first structure at or after `from` controlled by item `key`, or `0`.
+@budget(max_heap_allocs: 0)
+pub fn jmb_find_recipe(st: JeiRuntimeState, key: u64, from: u64) -> u32 {
+    let i: u64 = from
+    while i < st.multiblocks.len() {
+        if key != 0u64 && st.multiblocks[i].controller == key {
+            return JEI_MULTIBLOCK_RECIPE_ID_BASE + i.to_u32()
+        }
+        i += 1u64
+    }
+    0u32
+}
+
+/// Appends the recipe index of every structure controlled by item `key`.
+priv fn jmb_push_recipes(st: JeiRuntimeState, key: u64, mut out: Vec<u32>) {
+    let id: u32 = jmb_find_recipe(st, key, 0u64)
+    while id != 0u32 {
+        if craft.RecipeIndex.find_by_id(st.recipes, id) is .Some(ridx) {
+            out.push(ridx)
+        }
+        id = jmb_find_recipe(st, key, (id - JEI_MULTIBLOCK_RECIPE_ID_BASE).to_u64() + 1u64)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Preview scenes and camera
+// ---------------------------------------------------------------------------
+
+/// Preview data for the card of structure `idx`.
+pub fn jmb_scene_for_card(st: JeiRuntimeState, idx: u64) -> JeiMultiblockScene {
+    JeiMultiblockScene {
+        scene_id: if st.multiblocks[idx].scene_ready { idx.to_u32() + 1u32 } else { 0u32 }
+        layer: st.multiblocks[idx].layer
+        width: st.multiblocks[idx].width
+        height: st.multiblocks[idx].height
+        length: st.multiblocks[idx].length
+        yaw: st.multiblock_view.yaw
+        pitch: st.multiblock_view.pitch
+        zoom: st.multiblock_view.zoom
+    }
+}
+
+priv fn jmb_upload(mut st: JeiRuntimeState, idx: u64) needs { marrow.Gpu, marrow.WorldRead } {
+    let layer: u32 = st.multiblocks[idx].layer
+    let ids: Vec<u32> = Vec.with_capacity<u32>(st.multiblocks[idx].states.len())
+    let s: u64 = 0u64
+    while s < st.multiblocks[idx].states.len() {
+        let sid: u32 = marrow.WorldRead.block_state_id(st.multiblocks[idx].states[s]) ?? 0u32
+        if sid == 0u32 {
+            sid = marrow.WorldRead.item_to_block(st.multiblocks[idx].state_items[s]) ?? 0u32
+        }
+        ids.push(sid)
+        s += 1u64
+    }
+    let blocks: Vec<marrow.SceneBlock> = Vec.with_capacity<marrow.SceneBlock>(st.multiblocks[idx].cells.len())
+    let i: u64 = 0u64
+    while i < st.multiblocks[idx].cells.len() && blocks.len() < marrow.BLOCK_SCENE_MAX_BLOCKS {
+        let c: JeiMultiblockCell = st.multiblocks[idx].cells[i]
+        let sid: u32 = ids[c.state.to_u64()]
+        if sid != 0u32 && (layer == 0u32 || c.y.to_i32() + 1i32 == layer.to_i32()) {
+            blocks.push(marrow.scene_block(c.x, c.y, c.z, sid))
+        }
+        i += 1u64
+    }
+    st.multiblocks[idx].uploaded = layer + 1u32
+    st.multiblocks[idx].scene_ready = blocks.len() > 0u64 && marrow.Gpu.block_scene_upsert(
+        idx.to_u32() + 1u32, blocks.view_of(), marrow.SCENE_CULL_NEIGHBORS | marrow.SCENE_AMBIENT_OCCLUSION,
+    )
+}
+
+/// Uploads the scenes of the structures in the open recipe modal and advances the idle spin.
+/// Resets the camera and frees the scenes while no structure page is open.
+pub fn jmb_prepare_scenes(mut st: JeiRuntimeState) needs { marrow.Gpu, marrow.WorldRead } {
+    if st.multiblocks.len() == 0u64 {
+        return
+    }
+    if !st.recipe_modal.visible || st.recipe_modal.active_category_hash != recipe_type_hash(JEI_MULTIBLOCK_CATEGORY) {
+        st.multiblock_view = JeiMultiblockView.new()
+        let i: u64 = 0u64
+        while i < st.multiblocks.len() {
+            if st.multiblocks[i].uploaded != 0u32 {
+                let _: bool = marrow.Gpu.block_scene_free(i.to_u32() + 1u32)
+                st.multiblocks[i].uploaded = 0u32
+                st.multiblocks[i].scene_ready = false
+            }
+            i += 1u64
+        }
+        return
+    }
+    let todo: Vec<u64> = Vec.new<u64>()
+    if st.state.active_modal is .Some(am) {
+        let i: u64 = 0u64
+        while i < am.recipe_ids.len() {
+            let ridx: u64 = am.recipe_ids[i].to_u64()
+            if ridx < st.recipes.recipes.len() {
+                if jmb_index_of(st, st.recipes.recipes[ridx].id) is .Some(mi) {
+                    if st.multiblocks[mi].uploaded != st.multiblocks[mi].layer + 1u32 {
+                        todo.push(mi)
+                    }
+                }
+            }
+            i += 1u64
+        }
+    }
+    let t: u64 = 0u64
+    while t < todo.len() {
+        jmb_upload(mut st, todo[t])
+        t += 1u64
+    }
+    let now: u64 = st.last_now_ms
+    if st.multiblock_view.spinning && st.multiblock_view.last_ms != 0u64 && now > st.multiblock_view.last_ms {
+        let gap: u64 = now - st.multiblock_view.last_ms
+        let dt: f32 = if gap > 100u64 { 100.0f32 } else { gap.to_f32() }
+        st.multiblock_view.yaw = jmb_wrap_deg(st.multiblock_view.yaw + dt * JMB_SPIN_DEG_PER_MS)
+    }
+    st.multiblock_view.last_ms = now
+}
+
+priv fn jmb_wrap_deg(v: f32) -> f32 {
+    if v >= 360.0f32 { v - 360.0f32 } else if v < 0.0f32 { v + 360.0f32 } else { v }
+}
+
+priv fn jmb_clamp(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+/// Applies a preview drag or zoom with the pointer at `(mx, my)`. Call once per HUD frame.
+pub fn jmb_apply_view_action(mut st: JeiRuntimeState, act: JeiGuiSdkAction, mx: f32, my: f32) {
+    if act.kind == .ZoomMultiblock {
+        let f: f32 = if (act.flags & JEI_SDK_ACT_FLAG_NEXT) != 0u16 { 1.0f32 / 1.15f32 } else { 1.15f32 }
+        st.multiblock_view.zoom = jmb_clamp(st.multiblock_view.zoom * f, 0.5f32, 4.0f32)
+    }
+    let drag: bool = act.kind == .OrbitMultiblock
+    if drag && st.multiblock_view.dragging {
+        let dx: f32 = mx - st.multiblock_view.last_x
+        let dy: f32 = my - st.multiblock_view.last_y
+        if dx != 0.0f32 || dy != 0.0f32 {
+            st.multiblock_view.spinning = false
+            st.multiblock_view.yaw = jmb_wrap_deg(st.multiblock_view.yaw + jmb_clamp(dx, -180.0f32, 180.0f32))
+            st.multiblock_view.pitch = jmb_clamp(st.multiblock_view.pitch + dy, -90.0f32, 90.0f32)
+        }
+    }
+    st.multiblock_view.dragging = drag
+    st.multiblock_view.last_x = mx
+    st.multiblock_view.last_y = my
+}
+
+// ---------------------------------------------------------------------------
+// Card
+// ---------------------------------------------------------------------------
+
+/// Canvas size of a structure card: title, preview, layer row and two rows of blocks.
+priv fn jmb_canvas_size() -> (f32, f32) {
+    (JMB_CANVAS_W, JMB_VIEW_Y + JMB_VIEW_H + 13.0f32 + JMB_SLOT_ROWS.to_f32() * 18.0f32)
+}
+
+/// Visible height of preview `r` while a tooltip with `lines` detail lines is open at pointer `my`.
+priv fn jmb_clip_height(r: marrow.Rect, my: f32, viewport_h: f32, lines: u64) -> f32 {
+    let tip_h: f32 = (lines + 2u64).to_f32() * 10.0f32 + 6.0f32 + JMB_TOOLTIP_GAP
+    if my < r.y + r.h || my + tip_h <= viewport_h {
+        return r.h
+    }
+    jsdk_max_f32(1.0f32, jsdk_min_f32(r.h, my - tip_h - r.y))
+}
+
+priv fn jmb_draw_card(
+    th: kit_vanilla.VanillaTheme,
+    card: JeiSdkRecipeCard,
+    card_idx: u32,
+    ox: f32,
+    oy: f32,
+    cat_hash: u64,
+    show_adv: bool,
+    mut act: JeiGuiSdkAction,
+    mut tt: JsdkPendingTooltip,
+) needs { marrow.Ui, marrow.Input } {
+    let sc: JeiMultiblockScene = card.scene
+    let dark: bool = jsdk_is_dark(th)
+    let text_col: u32 = if dark { JSDK_TEXT_DARK } else { JSDK_TEXT_LIGHT }
+    let (cw, ch): (f32, f32) = jmb_canvas_size()
+    let pad: f32 = JEI_RECIPE_BORDER_PADDING.to_f32()
+    let bg_r: marrow.Rect = marrow.rect(ox - pad, oy - pad, cw + pad * 2.0f32, ch + pad * 2.0f32)
+    if !draw_jei_sprite_sdk(.SingleRecipeBackgroundV2, bg_r, if dark { 0x5A5E68FFu32 } else { JSDK_WHITE }) {
+        jsdk_fill_rect(bg_r, if dark { JSDK_CARD_BG_DARK } else { JSDK_CARD_BG_LIGHT })
+        jsdk_frame_1px(bg_r, if dark { JSDK_CARD_BORDER_DARK } else { JSDK_CARD_BORDER_LIGHT })
+    }
+    marrow.Ui.push_clip(marrow.rect(ox, oy, cw, 10.0f32))
+    jsdk_draw_text("", card.info_title, ox, oy, text_col, dark)
+    marrow.Ui.pop_clip()
+
+    let view_r: marrow.Rect = marrow.rect(ox, oy + JMB_VIEW_Y, cw, JMB_VIEW_H)
+    jsdk_fill_rect(view_r, JSDK_EDIT_BG_DARK)
+    jsdk_frame_1px(view_r, JSDK_CARD_BORDER_LIGHT)
+    let vi: marrow.Interaction = marrow.Ui.sense_ex(
+        "jei.recipe.c${card_idx}.structure", marrow.UiRole.Button, "Rotate structure", 0.0f32, false, true,
+        kit_vanilla.snap_rect(view_r),
+    )
+    if vi.hovered {
+        marrow.Ui.capture_mouse()
+    }
+    let scroll: f32 = marrow.Input.scroll_delta()
+    if act.kind == .None && vi.hovered && std.f32.is_finite(scroll) && scroll != 0.0f32 {
+        act.kind = .ZoomMultiblock
+        act.recipe_id = card.recipe_id
+        act.flags = JEI_SDK_ACT_FLAG_WHEEL | (if scroll < 0.0f32 { JEI_SDK_ACT_FLAG_NEXT } else { JEI_SDK_ACT_FLAG_PREV })
+        act.surface = JEI_SDK_SURF_RECIPE_MODAL
+    } else if act.kind == .None && vi.held {
+        act.kind = .OrbitMultiblock
+        act.recipe_id = card.recipe_id
+        act.surface = JEI_SDK_SURF_RECIPE_MODAL
+    }
+
+    // Layer row: size on the left, layer button on the right.
+    let row_y: f32 = view_r.y + view_r.h + 1.0f32
+    jsdk_draw_text("", "${sc.width}x${sc.height}x${sc.length}", ox, row_y + 1.0f32, text_col, dark)
+    let lbl: str = if sc.layer == 0u32 { "All layers" } else { "Layer ${sc.layer}/${sc.height}" }
+    let lw: f32 = jsdk_measure(lbl) + 6.0f32
+    let lr: marrow.Rect = kit_vanilla.snap_rect(marrow.rect(ox + cw - lw, row_y, lw, 11.0f32))
+    let li: marrow.Interaction = marrow.Ui.sense_ex(
+        "jei.recipe.c${card_idx}.layer", marrow.UiRole.Button, lbl, 0.0f32, false, true, lr,
+    )
+    jsdk_fill_rect(lr, JSDK_BADGE_BG)
+    jsdk_frame_1px(lr, if li.hovered { JSDK_WHITE } else { JSDK_CARD_BORDER_LIGHT })
+    jsdk_draw_text("", lbl, lr.x + 3.0f32, lr.y + 1.0f32, if li.hovered { JSDK_BTN_TEXT_HOVER } else { JSDK_WHITE }, true)
+    if li.hovered {
+        marrow.Ui.capture_mouse()
+        tt.active = true
+        tt.id = "jei.recipe.tooltip"
+        tt.title = "Click: next layer"
+        tt.mod_name = ""
+        tt.lines.clear()
+        tt.lines.push("Right-click: previous layer")
+    }
+    if act.kind == .None && (li.clicked || li.right_clicked) {
+        let n: u32 = sc.height + 1u32
+        act.kind = .CycleMultiblockLayer
+        act.recipe_id = card.recipe_id
+        act.index = if li.right_clicked { (sc.layer + n - 1u32) % n } else { (sc.layer + 1u32) % n }
+        act.surface = JEI_SDK_SURF_RECIPE_MODAL
+    }
+
+    let slots_y: f32 = row_y + 12.0f32
+    let i: u64 = 0u64
+    while i < card.inputs.len() && i < JMB_SLOT_COLS * JMB_SLOT_ROWS {
+        let sx: f32 = ox + (i % JMB_SLOT_COLS).to_f32() * 18.0f32
+        let sy: f32 = slots_y + (i / JMB_SLOT_COLS).to_f32() * 18.0f32
+        jsdk_draw_recipe_slot(
+            th, "jei.recipe.c${card_idx}.in.${i}", card.inputs[i],
+            if i < card.input_ids.len() { card.input_ids[i] } else { "" }, .Standard, false,
+            marrow.rect(sx, sy, 18.0f32, 18.0f32), marrow.rect(sx + 1.0f32, sy + 1.0f32, 16.0f32, 16.0f32),
+            card.mod_name, card.recipe_id_str, show_adv, cat_hash, card.recipe_id, mut act, mut tt,
+        )
+        i += 1u64
+    }
+
+    if sc.scene_id == 0u32 {
+        jsdk_draw_text("", "No preview", view_r.x + 4.0f32, view_r.y + 4.0f32, JSDK_TT_DETAIL_COL, true)
+        return
+    }
+    // The host draws scenes over all other UI. Tooltips open below the pointer and flip above it
+    // when there is no room, so cut the preview short where a flipped one reaches into it.
+    let clip_r: marrow.Rect = marrow.rect(view_r.x + 1.0f32, view_r.y + 1.0f32, view_r.w - 2.0f32, view_r.h - 2.0f32)
+    if tt.active {
+        let (_, my): (f32, f32) = marrow.Input.mouse_pos()
+        let (_, vh): (f32, f32) = marrow.Ui.viewport()
+        clip_r.h = jmb_clip_height(clip_r, my, vh, tt.lines.len())
+    }
+    marrow.Ui.push_clip(clip_r)
+    let _: bool = marrow.Ui.block_scene(
+        "jei.recipe.c${card_idx}.scene", sc.scene_id,
+        marrow.rect(view_r.x + 1.0f32, view_r.y + 1.0f32, view_r.w - 2.0f32, view_r.h - 2.0f32),
+        sc.yaw, sc.pitch, 0.0f32, 0.0f32, sc.zoom, 0u32,
+    )
+    marrow.Ui.pop_clip()
+}

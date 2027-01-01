@@ -2135,7 +2135,7 @@ priv fn jhk_has_producing_recipe(st: JeiRuntimeState, key: u64) -> bool {
         return false
     }
     let (lo, hi): (u32, u32) = craft.RecipeIndex.recipes_producing_range(st.recipes, key)
-    lo < hi
+    lo < hi || jmb_find_recipe(st, key, 0u64) != 0u32
 }
 
 priv fn jhk_read_always_show(fallback: bool) -> bool needs { marrow.Save } {
@@ -2334,6 +2334,7 @@ priv fn jhk_clear_loaded_recipes(mut st: JeiRuntimeState) {
     st.recipe_patterns.clear()
     st.recipe_metas.clear()
     st.recipe_tiers = Map.new<u32, u32>()
+    st.multiblocks.clear()
     st.recipe_slot_hints.clear()
     st.mrcp_raw.clear()
     st.categories = RecipeCategoryRegistry.new_extended()
@@ -4054,6 +4055,7 @@ priv fn jhk_populate_from_v2(
     // 7. Per-namespace category metadata (`marrow:jei/category_meta/<ns>`) after recipes so
     // a metadata record for an existing generic category keeps the auto-computed slot layout.
     let _: u32 = jei_load_category_meta_assets(mut st)
+    let _: u32 = jei_load_multiblock_assets(mut st)
 
     jhk_sort_catalog_default(mut st)
     jei_rebuild_catalog(mut st)
@@ -7817,6 +7819,9 @@ priv fn jhk_layout_for_category(st: JeiRuntimeState, canon_hash: u64) -> (JeiSdk
     if canon_hash == recipe_type_hash("jei:tag_information") {
         return (.TagInformation, .GenericAuto, false, false)
     }
+    if canon_hash == recipe_type_hash(JEI_MULTIBLOCK_CATEGORY) {
+        return (.Multiblock, .GenericAuto, false, false)
+    }
     match RecipeCategoryRegistry.lookup_index(st.categories, canon_hash) {
         .Some(cidx) => {
             let cu: u64 = cidx.to_u64()
@@ -7880,6 +7885,12 @@ priv fn jhk_build_sdk_card(
             card.recipe_id_str = rname.clone()
             let (mns, _): (str, str) = jhk_split_ns_path(rname)
             card.mod_name = move mns
+        }
+    }
+    if sdk_lay == .Multiblock {
+        if jmb_index_of(st, def.id) is .Some(mi) {
+            card.info_title = st.multiblocks[mi].title.clone()
+            card.scene = jmb_scene_for_card(st, mi)
         }
     }
     card.category = jh_recipe_kind_to_gui_cat(def.kind)
@@ -8565,6 +8576,16 @@ priv fn jhk_apply_sdk_action(
                 changed = true
             }
         }
+        .CycleMultiblockLayer => {
+            if jmb_index_of(box_val.state, act.recipe_id) is .Some(mi) {
+                if act.index <= box_val.state.multiblocks[mi].height {
+                    box_val.state.multiblocks[mi].layer = act.index
+                    changed = true
+                }
+            }
+        }
+        .OrbitMultiblock => {}
+        .ZoomMultiblock => {}
         .RecipePage => {
             box_val.recipe_modal_page = act.index
             jhk_set_modal_cat_page(mut box_val.state, act.index, act.page_size.to_u32())
@@ -8978,6 +8999,14 @@ priv fn jhk_render_hud_frame(
     if box_val.state.dag_modal.visible {
         md_view.visible = false
     }
+    if box_val.config_screen.open {
+        // The host draws structure previews over all other UI, the config screen included.
+        let ci: u64 = 0u64
+        while ci < md_view.recipes.len() {
+            md_view.recipes[ci].scene.scene_id = 0u32
+            ci += 1u64
+        }
+    }
     let comp_active: bool = !box_val.config_screen.open && box_val.completion.open
     ov_view.completion_open = comp_active
     ov_view.popup_rect = if comp_active { box_val.last_completion_rect } else { jhk_empty_rect() }
@@ -9086,6 +9115,10 @@ priv fn jhk_render_hud_frame(
         box_val.ghost_drag_owned = false
     }
     box_val.ghost_drag_prev_lmb = lmb_down
+    if box_val.state.multiblocks.len() > 0u64 {
+        let (mbx, mby): (f32, f32) = marrow.Input.mouse_pos()
+        jmb_apply_view_action(mut box_val.state, act, mbx, mby)
+    }
     let (cheat_code, cheat_mods, cheat_key_down): (u32, u8, bool) = jhk_sync_cheat_cfg_key_consumed(mut box_val)
     let cheat_cfg_active: bool = if cheat_code == 0u32 {
         cheat_mods != 0u8 && jhk_mods_match(mods, cheat_mods)
@@ -9567,6 +9600,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, mar
                 persisted,
                 hud_prev_focus,
             )
+            jmb_prepare_scenes(mut box_val.state)
             let (changed, profile_changed): (bool, bool) = jhk_render_hud_frame(mut box_val, vw, vh, cur_tick, mods, host_screen_open, vanilla_kind)
             if profile_changed {
                 box_val.profile_dirty = true

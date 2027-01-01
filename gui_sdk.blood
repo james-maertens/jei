@@ -223,6 +223,12 @@ pub enum JeiSdkActionKind {
     RecipePage
     /// Cycle the displayed voltage tier for machine recipe `recipe_id` to tier `index`.
     CycleRecipeTier
+    /// Show layer `index` (`0` = all) of multiblock structure `recipe_id`.
+    CycleMultiblockLayer
+    /// The multiblock preview of `recipe_id` is held and follows the pointer.
+    OrbitMultiblock
+    /// Zoom the multiblock preview (`JEI_SDK_ACT_FLAG_PREV` in, `JEI_SDK_ACT_FLAG_NEXT` out).
+    ZoomMultiblock
     /// Navigate backward (`Backspace` hint button) in recipe lookup history.
     RecipeBack
     /// Request `[+]` recipe transfer for `recipe_id` (`max == true` for shift-click max craft).
@@ -340,6 +346,8 @@ pub enum JeiSdkRecipeLayout {
     TagInformation
     /// Auto-sized machine layout with multi-tank fluid/chemical gauges and FE bar.
     GenericMachine
+    /// Multiblock structure page with a 3D preview, layer button and block list.
+    Multiblock
 }
 
 /// Screen-space container slot entry evaluated by `render_inventory_highlight_sdk`.
@@ -661,6 +669,8 @@ pub struct JeiSdkRecipeCard {
     pub info_lines: Vec<str>
     /// Extra formatted metadata badges rendered cleanly below the card canvas.
     pub badges: Vec<str>
+    /// Structure preview shown by `Multiblock` cards.
+    pub scene: JeiMultiblockScene
 }
 
 /// Returns a default `JeiSdkRecipeCard` for `recipe_id` and `layout`.
@@ -703,6 +713,7 @@ pub fn JeiSdkRecipeCard.new(recipe_id: u32, layout: JeiSdkRecipeLayout) -> JeiSd
         info_title: "",
         info_lines: Vec.new<str>(),
         badges: Vec.new<str>(),
+        scene: JeiMultiblockScene.empty(),
     }
 }
 
@@ -2943,6 +2954,7 @@ priv fn jsdk_layout_screen_id(lay: JeiSdkRecipeLayout) -> Option<JeiScreenId> {
         .Information => .Some(.Information),
         .TagInformation => .Some(.TagInfo),
         .GenericMachine => .None,
+        .Multiblock => .None,
         .Auto => .None,
     }
 }
@@ -2990,6 +3002,9 @@ priv fn jsdk_animated_burn(tick: u64, card_idx: u32) -> f32 {
 
 priv fn jsdk_card_canvas_size(card: JeiSdkRecipeCard) -> (f32, f32) {
     let lay: JeiSdkRecipeLayout = jsdk_resolve_layout(card)
+    if lay == .Multiblock {
+        return jmb_canvas_size()
+    }
     match jsdk_layout_screen_id(lay) {
         .Some(sid) => {
             let sp: JeiScreenSpec = jei_screen_spec(sid)
@@ -4179,11 +4194,17 @@ priv fn jsdk_render_recipe_modal_inner(
                 let row: u32 = rel / cols
                 let cox: f32 = start_x + col.to_f32() * (outer_w + stack_gap)
                 let coy: f32 = body_y + cpad + row.to_f32() * (outer_h + stack_gap)
-                jsdk_draw_recipe_card(
-                    th, card, rel, cox, coy, cw, ch, bh,
-                    view.active_category_hash, view.tick, view.show_advanced_tooltips,
-                    mflags, shift, mut act, mut tt,
-                )
+                if card.layout == .Multiblock {
+                    jmb_draw_card(
+                        th, card, rel, cox, coy, view.active_category_hash, view.show_advanced_tooltips, mut act, mut tt,
+                    )
+                } else {
+                    jsdk_draw_recipe_card(
+                        th, card, rel, cox, coy, cw, ch, bh,
+                        view.active_category_hash, view.tick, view.show_advanced_tooltips,
+                        mflags, shift, mut act, mut tt,
+                    )
+                }
             }
             ri += 1u64
         }
