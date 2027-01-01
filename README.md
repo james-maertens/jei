@@ -13,6 +13,10 @@ marrow test . --sdk ../marrow
 MARROW_SDK=../marrow marrow fuse --compile . --mc 26.4.1 -o jei.clot
 ```
 
+## Multiblock structures
+
+Mods can show their multiblocks in JEI with a 3D preview. See [`docs/multiblocks.md`](docs/multiblocks.md).
+
 ## License
 
 The original is MIT. See [`LICENSE`](LICENSE), [`ATTRIBUTION.md`](ATTRIBUTION.md), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

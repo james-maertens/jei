@@ -147,6 +147,10 @@ pub struct JeiRuntimeState {
     pub recipe_metas: Vec<RecipeMeta>
     /// Selected machine voltage tier per recipe id (`1..13`), defaulting to the recipe's minimum tier.
     pub recipe_tiers: Map<u32, u32>
+    /// Loaded multiblock structures, in recipe ID order from `JEI_MULTIBLOCK_RECIPE_ID_BASE`.
+    pub multiblocks: Vec<JeiMultiblock>
+    /// Camera of the multiblock structure preview.
+    pub multiblock_view: JeiMultiblockView
     /// Flat per-ingredient `slot_idx` hint buffer referenced by `RecipeMeta.slot_hint_off`.
     pub recipe_slot_hints: Vec<u8>
     /// Registered dynamic `[+]` recipe-transfer handlers keyed by `screen_id`.
@@ -234,6 +238,8 @@ pub fn JeiRuntimeState.new() -> JeiRuntimeState {
         categories: RecipeCategoryRegistry.new()
         recipe_metas: Vec.new<RecipeMeta>()
         recipe_tiers: Map.new<u32, u32>()
+        multiblocks: Vec.new<JeiMultiblock>()
+        multiblock_view: JeiMultiblockView.new()
         recipe_slot_hints: Vec.new<u8>()
         transfer_handlers: Vec.new<TransferHandlerSpec>()
         active_category_hash: 0u64
@@ -1154,10 +1160,7 @@ priv fn jh_open_recipes(mut st: JeiRuntimeState, key: u64) -> bool {
         return false
     }
     let ids: Vec<u32> = Vec.new<u32>()
-    let count: u32 = craft.RecipeIndex.recipes_producing(st.recipes, key, mut ids)
-    if count == 0u32 {
-        return false
-    }
+    let _: u32 = craft.RecipeIndex.recipes_producing(st.recipes, key, mut ids)
     let n: u64 = ids.len()
     let ordered: Vec<u32> = if n > 1u64 {
         let normal: Vec<u32> = Vec.with_capacity<u32>(n)
@@ -1184,6 +1187,10 @@ priv fn jh_open_recipes(mut st: JeiRuntimeState, key: u64) -> bool {
         }
     } else {
         move ids
+    }
+    jmb_push_recipes(st, key, mut ordered)
+    if ordered.len() == 0u64 {
+        return false
     }
     jh_push_modal_ids(mut st, .Recipes, key, move ordered)
     jh_sync_recipe_modal(mut st)

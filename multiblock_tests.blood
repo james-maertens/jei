@@ -1,0 +1,272 @@
+namespace jei
+
+priv const JMBT_JSON: str = "{\"multiblocks\":[{\"id\":\"gtceu:no_key\",\"controller\":\"gtceu:furnace\",\"key\":{},\"layers\":[[\"B\"]]},{\"id\":\"gtceu:ragged\",\"controller\":\"gtceu:furnace\",\"key\":{\"B\":\"gtceu:firebricks\"},\"layers\":[[\"BB\",\"B\"]]},{\"id\":\"gtceu:furnace\",\"title\":\"Test Furnace\",\"controller\":\"gtceu:furnace\",\"key\":{\"B\":\"gtceu:firebricks\",\"C\":\"gtceu:furnace[facing=north]\"},\"layers\":[[\"BBB\",\"B B\"],[\"BCB\",\"BBB\"]]}]}"
+
+priv fn jmbt_state() -> JeiRuntimeState {
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    let _: u64 = jcatt_reg_item(mut st, content.RES_KIND_BLOCK, "gtceu", "firebricks", "Firebricks")
+    let _: u64 = jcatt_reg_item(mut st, content.RES_KIND_BLOCK, "gtceu", "furnace", "Test Furnace")
+    st
+}
+
+priv fn jmbt_register_blocks(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    let no_boxes: [f32; 0] = []
+    marrow.sim_register_block_state(sim, 801u32, "gtceu:firebricks", true, marrow.BLOCK_KNOWN, 1.0f32, no_boxes)
+    marrow.sim_register_block_state(sim, 802u32, "gtceu:furnace[facing=north]", true, marrow.BLOCK_KNOWN, 1.0f32, no_boxes)
+}
+
+test "multiblock structures load, skip bad records and open from R and U" {
+    let st: JeiRuntimeState = jmbt_state()
+    let k_brick: u64 = content.canonical_parse_hash("gtceu:firebricks")
+    let k_ctrl: u64 = content.canonical_parse_hash("gtceu:furnace")
+    let n_cats: u64 = RecipeCategoryRegistry.len(st.categories)
+    assert jei_apply_multiblocks(mut st, JMBT_JSON) == 1u32
+    assert jei_apply_multiblocks(mut st, JMBT_JSON) == 0u32
+    assert jei_apply_multiblocks(mut st, "{\"multiblocks\":[{\"id\":") == 0u32
+    assert RecipeCategoryRegistry.len(st.categories) == n_cats + 1u64
+    jei_rebuild_catalog(mut st)
+
+    assert st.multiblocks.len() == 1u64
+    assert st.multiblocks[0u64].width == 3u32 && st.multiblocks[0u64].height == 2u32 && st.multiblocks[0u64].length == 2u32
+    assert st.multiblocks[0u64].cells.len() == 11u64 && st.multiblocks[0u64].controller == k_ctrl
+
+    assert jhk_has_producing_recipe(st, k_ctrl) && !jhk_has_producing_recipe(st, k_brick)
+    assert !jei_open_recipes_for(mut st, k_brick)
+    assert jei_open_recipes_for(mut st, k_ctrl)
+    assert st.recipe_modal.active_category_title == "Multiblock Structure"
+    assert jei_open_uses_for(mut st, k_brick)
+    assert jei_open_uses_for(mut st, k_ctrl)
+
+    // Not a crafting recipe for the controller, so trees and totals ignore it.
+    let made: Vec<u32> = Vec.new<u32>()
+    assert craft.RecipeIndex.recipes_producing(st.recipes, k_ctrl, mut made) == 0u32
+
+    let h: u64 = recipe_type_hash(JEI_MULTIBLOCK_CATEGORY)
+    let card: JeiSdkRecipeCard = jhk_build_sdk_card(st, 0u64, h, k_ctrl)
+    assert card.layout == .Multiblock && card.info_title == "Test Furnace" && !card.transfer_enabled
+    assert card.inputs.len() == 2u64
+    assert card.inputs[0u64].key == k_brick && card.inputs[0u64].count == 10i64
+    assert card.inputs[1u64].key == k_ctrl && card.inputs[1u64].count == 1i64
+}
+
+test "multiblock preview uploads the chosen layer, turns, zooms and steps layers" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jsdkt_new_sim(640i32, 480i32)
+    defer marrow.sim_close(move sim)
+    jmbt_register_blocks(sim)
+    let st: JeiRuntimeState = jmbt_state()
+    assert jei_apply_multiblocks(mut st, JMBT_JSON) == 1u32
+    jei_rebuild_catalog(mut st)
+    let k_ctrl: u64 = content.canonical_parse_hash("gtceu:furnace")
+    let h: u64 = recipe_type_hash(JEI_MULTIBLOCK_CATEGORY)
+    let th: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.light()
+    assert jei_open_recipes_for(mut st, k_ctrl)
+    st.last_now_ms = 1000u64
+    // Nothing is uploaded until the page is known.
+    provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st) }
+    assert st.multiblocks[0u64].uploaded == 0u32
+    jmb_set_shown(mut st, JEI_MULTIBLOCK_RECIPE_ID_BASE)
+    provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st) }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        assert s.block_scene.scenes.len() == 1u64 && s.block_scene.scenes[0u64].block_count == 11u32
+    })
+
+    // Clicking the layer button asks for the bottom layer; right-clicking wraps to the top one.
+    let mv: JeiSdkRecipeModalView = JeiSdkRecipeModalView.new()
+    mv.active_category_hash = h
+    mv.recipes.push(jhk_build_sdk_card(st, 0u64, h, k_ctrl))
+    marrow.sim_click(sim, "jei.recipe.c0.layer")
+    let a: JeiGuiSdkAction = provide { marrow.SimHost(sim) } { render_recipe_modal_sdk(th, mv) }
+    assert a.kind == .CycleMultiblockLayer && a.index == 1u32 && a.recipe_id == JEI_MULTIBLOCK_RECIPE_ID_BASE
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        jsdkt_assert_sharp_and_balanced(s)
+        jsdkt_assert_unique_non_empty_ids(s)
+        assert s.block_scene.ui_draws.len() == 1u64
+        assert !jsdkt_has_node(s, "jei.recipe.c0.transfer")
+    })
+
+    // The bottom layer holds five bricks.
+    st.multiblocks[0u64].layer = 1u32
+    provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st) }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        assert s.block_scene.scenes[0u64].block_count == 5u32
+    })
+
+    // It turns by itself until dragged.
+    let yaw0: f32 = st.multiblock_view.yaw
+    st.last_now_ms = 1050u64
+    provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st) }
+    assert st.multiblock_view.yaw > yaw0
+    let orbit: JeiGuiSdkAction = JeiGuiSdkAction.none()
+    orbit.kind = .OrbitMultiblock
+    let yaw1: f32 = st.multiblock_view.yaw
+    jmb_apply_view_action(mut st, orbit, 100.0f32, 100.0f32)
+    assert st.multiblock_view.yaw == yaw1 && st.multiblock_view.spinning
+    jmb_apply_view_action(mut st, orbit, 110.0f32, 400.0f32)
+    assert st.multiblock_view.yaw == yaw1 + 10.0f32 && st.multiblock_view.pitch == 90.0f32
+    assert !st.multiblock_view.spinning
+    let zoom: JeiGuiSdkAction = JeiGuiSdkAction.none()
+    zoom.kind = .ZoomMultiblock
+    zoom.flags = JEI_SDK_ACT_FLAG_PREV
+    jmb_apply_view_action(mut st, zoom, 110.0f32, 400.0f32)
+    assert st.multiblock_view.zoom > 1.0f32 && !st.multiblock_view.dragging
+    let pan: JeiGuiSdkAction = JeiGuiSdkAction.none()
+    pan.kind = .PanMultiblock
+    st.multiblock_view.zoom = 2.0f32
+    jmb_apply_view_action(mut st, pan, 100.0f32, 100.0f32)
+    jmb_apply_view_action(mut st, pan, 110.0f32, 80.0f32)
+    assert st.multiblock_view.pan_x == 5.0f32 && st.multiblock_view.pan_y == 0.0f32 - 10.0f32
+    assert st.multiblock_view.yaw == yaw1 + 10.0f32
+
+    // Closing the modal resets the camera and frees the scene.
+    close_active_modal(mut st)
+    provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st) }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        assert s.block_scene.scenes.len() == 0u64
+    })
+    assert st.multiblock_view.spinning && st.multiblocks[0u64].uploaded == 0u32
+}
+
+test "multiblock assets load through the live hooks and draw in the recipe modal" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    jmbt_register_blocks(sim)
+    let cb: content.ContentPackBuilder = content.ContentPackBuilder.new()
+    content.ContentPackBuilder.add_item(mut cb, "gtceu", "firebricks", jvl_t_item_def())
+    content.ContentPackBuilder.add_item(mut cb, "gtceu", "furnace", jvl_t_item_def())
+    let mcnt: Vec<u8> = content.ContentPackBuilder.finish(move cb)
+    let js: std.bytes.Bytes = std.bytes.Bytes.new()
+    js.push_str(JMBT_JSON)
+    let js_v: Vec<u8> = std.bytes.Bytes.into_vec(move js)
+    let k_ctrl: u64 = content.canonical_parse_hash("gtceu:furnace")
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, "")
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.assets.insert(content.id_hash_full(JEI_ASSET_MCNT_PATH), move mcnt)
+            s.assets.insert(content.id_hash_full(jei_multiblock_path("gtceu")), move js_v)
+        })
+        on_init()
+        jvl_t_enter_world(sim)
+        on_client_tick()
+        if jhk_try_claim_existing() is .Ready { handle, persisted, slot } {
+            let b: JhkLiveBox = move slot
+            assert b.state.multiblocks.len() == 1u64
+            assert jei_open_recipes_for(mut b.state, k_ctrl)
+            jhk_release_live_box(handle, persisted, move b)
+        } else {
+            assert false
+        }
+        // The first frame opens the page, the next one has its preview.
+        on_hud_2d()
+        marrow.sim_advance_frame(sim)
+        jvl_t_clear_frame_all(sim)
+        on_hud_2d()
+        let view: marrow.Rect = std.sync.Shared.with_mutex<marrow.SimState, marrow.Rect>(sim, |mut s: marrow.SimState| -> marrow.Rect {
+            assert s.block_scene.ui_draws.len() == 1u64
+            s.block_scene.ui_draws[0u64].rect
+        })
+
+        // Hold and drag across the preview.
+        let step: u32 = 0u32
+        while step < 2u32 {
+            marrow.sim_advance_frame(sim)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+                s.pointer_x = view.x + 20.0f32 + step.to_f32() * 15.0f32
+                s.pointer_y = view.y + 20.0f32
+                s.mouse_buttons = 1u32
+            })
+            on_hud_2d()
+            step += 1u32
+        }
+        if jhk_try_claim_existing() is .Ready { handle, persisted, slot } {
+            let b: JhkLiveBox = move slot
+            assert !b.state.multiblock_view.spinning && b.state.recipe_modal.visible
+            jhk_release_live_box(handle, persisted, move b)
+        } else {
+            assert false
+        }
+        on_shutdown()
+    }
+}
+
+test "multiblock preview is cut short only for a tooltip that flips above the pointer" {
+    let r: marrow.Rect = marrow.rect(0.0f32, 100.0f32, 160.0f32, 80.0f32)
+    assert jmb_clip_height(r, 186.0f32, 360.0f32, 1u64) == 80.0f32
+    assert jmb_clip_height(r, 190.0f32, 200.0f32, 1u64) == 42.0f32
+    assert jmb_clip_height(r, 185.0f32, 190.0f32, 9u64) == 1.0f32
+}
+
+/// A `w`x`h`x`l` structure of `gtceu:firebricks`; `mode` 0 solid, 1 every other block.
+priv fn jmbt_big(w: u64, h: u64, l: u64, mode: u32) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"multiblocks\":[{\"id\":\"gtceu:big\",\"controller\":\"gtceu:furnace\",\"key\":{\"B\":\"gtceu:firebricks\"},\"layers\":[")
+    let y: u64 = 0u64
+    while y < h {
+        b.push_str(if y == 0u64 { "[" } else { ",[" })
+        let z: u64 = 0u64
+        while z < l {
+            b.push_str(if z == 0u64 { "\"" } else { ",\"" })
+            let x: u64 = 0u64
+            while x < w {
+                b.push_str(if mode == 0u32 || (x + y + z) % 2u64 == 0u64 { "B" } else { " " })
+                x += 1u64
+            }
+            b.push_str("\"")
+            z += 1u64
+        }
+        b.push_str("]")
+        y += 1u64
+    }
+    b.push_str("]}]}")
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "huge multiblocks drop hidden blocks, then detail, but never in a single layer" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jsdkt_new_sim(640i32, 480i32)
+    defer marrow.sim_close(move sim)
+    jmbt_register_blocks(sim)
+
+    // 125,000 solid blocks: only the outer shell is uploaded, but all are counted.
+    let st: JeiRuntimeState = jmbt_state()
+    let solid: Vec<u8> = jmbt_big(50u64, 50u64, 50u64, 0u32)
+    assert jei_apply_multiblocks(mut st, solid.view_of()) == 1u32
+    assert st.multiblocks[0u64].cells.len() == 125000u64
+    assert st.recipes.ingredients[0u64].count == 125000i64
+    jmb_set_shown(mut st, JEI_MULTIBLOCK_RECIPE_ID_BASE)
+    st.recipe_modal.visible = true
+    provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st) }
+    assert st.multiblocks[0u64].scene_ready
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        assert s.block_scene.scenes[0u64].block_count == 14408u32
+    })
+
+    // 108,000 blocks that are all visible are merged 2x2x2; a layer is drawn in full.
+    let st2: JeiRuntimeState = jmbt_state()
+    let open: Vec<u8> = jmbt_big(60u64, 60u64, 60u64, 1u32)
+    assert jei_apply_multiblocks(mut st2, open.view_of()) == 1u32
+    jmb_set_shown(mut st2, JEI_MULTIBLOCK_RECIPE_ID_BASE)
+    st2.recipe_modal.visible = true
+    provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st2) }
+    assert st2.multiblocks[0u64].detail == 2u32 && st2.multiblocks[0u64].scene_ready
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        assert s.block_scene.scenes[0u64].block_count == 27000u32
+    })
+    st2.multiblocks[0u64].layer = 30u32
+    provide { marrow.SimHost(sim) } { jmb_prepare_scenes(mut st2) }
+    assert st2.multiblocks[0u64].detail == 1u32 && st2.multiblocks[0u64].scene_ready
+
+    // The edge limit.
+    let st3: JeiRuntimeState = jmbt_state()
+    let long: Vec<u8> = jmbt_big(256u64, 1u64, 2u64, 0u32)
+    let over: Vec<u8> = jmbt_big(257u64, 1u64, 2u64, 0u32)
+    assert jei_apply_multiblocks(mut st3, over.view_of()) == 0u32
+    assert jei_apply_multiblocks(mut st3, long.view_of()) == 1u32
+}
+
+test "multiblock layers step by one or ten and wrap" {
+    assert jmb_step_layer(0u32, 64u32, 1u32, false) == 1u32
+    assert jmb_step_layer(64u32, 64u32, 1u32, false) == 0u32
+    assert jmb_step_layer(0u32, 64u32, 1u32, true) == 64u32
+    assert jmb_step_layer(5u32, 64u32, 10u32, true) == 60u32
+    assert jmb_step_layer(1u32, 4u32, 10u32, false) == 1u32
+}
